@@ -405,3 +405,81 @@ test("database-backed password reset is generic, single-use, and revokes existin
     else process.env.SMTP_HOST = previousSmtpHost;
   }
 });
+
+test("admin profile enforces sessions, verified status, and server-side roles", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  const app = await createApplication();
+  const users: string[] = [];
+  try {
+    await app.listen(0, "127.0.0.1");
+    const prisma = app.get(PrismaService);
+    async function createSession(role: Role, verified: boolean, expiresAt = new Date(Date.now() + 60_000)) {
+      const user = await prisma.user.create({
+        data: {
+          name: `${role} Admin Test`,
+          email: `admin-${randomUUID()}@example.test`,
+          passwordHash: await argon2.hash("integration password"),
+          role,
+          emailVerifiedAt: verified ? new Date() : null,
+        },
+        select: { id: true },
+      });
+      users.push(user.id);
+      const token = randomBytes(32).toString("base64url");
+      await prisma.session.create({
+        data: {
+          tokenHash: hashSecret(token),
+          csrfTokenHash: hashSecret(randomBytes(32).toString("base64url")),
+          userId: user.id,
+          expiresAt,
+        },
+      });
+      return { user, cookie: `${sessionCookieName()}=${token}` };
+    }
+
+    const customer = await createSession(Role.CUSTOMER, true);
+    const admin = await createSession(Role.ADMIN, true);
+    const expired = await createSession(Role.ADMIN, true, new Date(Date.now() - 1_000));
+    const unverifiedAdmin = await createSession(Role.ADMIN, false);
+    const baseUrl = baseUrlFor(app);
+    const unauthenticated = await fetch(`${baseUrl}/admin/profile`);
+    assert.equal(unauthenticated.status, 401);
+    const customerAccess = await fetch(`${baseUrl}/admin/profile`, { headers: { Cookie: customer.cookie } });
+    assert.equal(customerAccess.status, 403);
+    const expiredAccess = await fetch(`${baseUrl}/admin/profile`, { headers: { Cookie: expired.cookie } });
+    assert.equal(expiredAccess.status, 401);
+    const unverifiedAccess = await fetch(`${baseUrl}/admin/profile`, { headers: { Cookie: unverifiedAdmin.cookie } });
+    assert.equal(unverifiedAccess.status, 403);
+    const allowed = await fetch(`${baseUrl}/admin/profile`, { headers: { Cookie: admin.cookie } });
+    assert.equal(allowed.status, 200);
+    const body = (await allowed.json()) as { user: { id: string; role: string; emailVerifiedAt: string | null } };
+    assert.equal(body.user.id, admin.user.id);
+    assert.equal(body.user.role, Role.ADMIN);
+    assert.ok(body.user.emailVerifiedAt);
+    assert.equal("passwordHash" in body.user, false);
+    assert.equal("sessionToken" in body.user, false);
+    assert.equal(await prisma.adminAuditLog.count({ where: { actorUserId: admin.user.id, action: "admin.profile.viewed" } }), 1);
+
+    const roleInjection = await fetch(`${baseUrl}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+      body: JSON.stringify({
+        name: "Injected Admin",
+        email: `inject-${randomUUID()}@example.test`,
+        password: "long enough password 123",
+        role: Role.ADMIN,
+      }),
+    });
+    assert.equal(roleInjection.status, 400);
+  } finally {
+    if (users.length) {
+      const prisma = app.get(PrismaService);
+      await prisma.adminAuditLog.deleteMany({ where: { actorUserId: { in: users } } });
+      await prisma.user.deleteMany({ where: { id: { in: users } } });
+    }
+    await app.close();
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
+});

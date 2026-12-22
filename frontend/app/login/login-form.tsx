@@ -25,10 +25,17 @@ export default function LoginForm({ apiUrl }: { apiUrl: string }) {
         body: JSON.stringify({ email, password }),
       });
       if (!response.ok) {
-        setError(response.status === 403 ? "Verify your email address before signing in." : "Email or password is incorrect.");
+        setError(
+          response.status === 503
+            ? "Administrator access is unavailable until multifactor authentication is enabled."
+            : response.status === 403
+              ? "Verify your email address before signing in."
+              : "Email or password is incorrect.",
+        );
         return;
       }
-      router.replace("/");
+      const body = (await response.json()) as { user?: { role?: string } };
+      router.replace(body.user?.role === "ADMIN" || body.user?.role === "SUPER_ADMIN" ? "/admin" : "/");
     } catch {
       setError("We couldn’t sign you in. Please try again shortly.");
     } finally {

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import * as argon2 from "argon2";
 import { createHash, randomBytes } from "node:crypto";
 import { Role } from "../generated/prisma/client";
@@ -213,6 +213,14 @@ export class AuthService {
       process.env.AUTH_ALLOW_UNVERIFIED_LOGIN === "true";
     if (!user.emailVerifiedAt && !allowUnverifiedLogin) {
       throw new ForbiddenException("Email verification required");
+    }
+    if (
+      process.env.NODE_ENV === "production" &&
+      (user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN)
+    ) {
+      throw new ServiceUnavailableException(
+        "Administrator sign-in is disabled until MFA is implemented and enforced",
+      );
     }
 
     const sessionToken = randomBytes(32).toString("base64url");

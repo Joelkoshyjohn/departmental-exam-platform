@@ -45,6 +45,23 @@ The reusable `@Roles(...)` metadata and `RolesGuard` enforce database-backed rol
 
 The Nest throttler currently uses in-process storage. For a multi-instance production deployment, configure a shared throttler store or enforce the same limits at the trusted edge so limits remain consistent across API instances. Set `TRUST_PROXY_HOPS` to the exact number of trusted reverse-proxy hops when deployed behind a proxy; keep backend access restricted to that proxy.
 
+## Administrator access and RBAC
+
+Roles use the existing Prisma enum: `CUSTOMER`, `EDITOR`, `REVIEWER`, `SUPPORT`, `ADMIN`, and `SUPER_ADMIN`. Public registration accepts no role field and always creates `CUSTOMER`. The reusable `SessionGuard`, `RolesGuard`, and `@Roles(...)` decorator validate server-side sessions and database roles. `GET /admin/profile` requires a live session, a verified email, and `ADMIN` or `SUPER_ADMIN`; unauthenticated users receive `401` and authenticated users without permission receive `403`. The endpoint returns profile fields only and writes an `admin.profile.viewed` audit record. The shared CSRF guard is attached to the admin controller so future state-changing routes must present the configured Origin and session-bound CSRF token.
+
+Provision an administrator only from an interactive server-operator terminal, after registering and verifying the account:
+
+```powershell
+cd backend
+npm run admin:promote
+```
+
+The command uses `DATABASE_URL`, asks for the verified account email, requires an exact typed confirmation, grants only `ADMIN`, and records a `SERVER_OPERATOR` audit event. It does not accept or create credentials and cannot be used through a public API.
+
+Administrator MFA is not implemented yet. To prevent public production access before it is, verified admin sign-in and all admin endpoints return `503` in production. Development can exercise the protected profile route. Before removing this gate, implement MFA enrollment and verification (TOTP or WebAuthn), recovery codes, rate limits, a verified MFA state bound to the session, and integration tests for enrollment, challenge, recovery, and revocation. Then make MFA enforcement mandatory in production.
+
+The frontend routes login responses using the server-returned role. Admin and super-admin sessions enter `/admin`; customer sessions return to the platform. The responsive admin shell validates `/auth/me` and `/admin/profile` before displaying its children. Dashboard, customers, question bank, exams, subscriptions, analytics, and settings navigation are present; unimplemented sections explicitly state that no data or metrics are available.
+
 ## Postman login flow
 
 1. Send `POST http://localhost:4000/auth/login` with `Origin: http://localhost:3000`, `Content-Type: application/json`, and a verified user's email/password JSON body. Postman stores both response cookies.
@@ -66,12 +83,18 @@ Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settin
 2. Open Mailpit at `http://localhost:8025` and follow the reset link. The frontend asks for a new password and confirmation; the API accepts passwords from 12 through 128 characters. Direct API testing can send `POST http://localhost:4000/auth/reset-password` with the same Origin and `{ "token": "...", "password": "a new password with 12 chars" }`.
 3. Expect `200` and log in with the new password. The old password must receive `401`, all sessions issued before reset must receive `401` from `/auth/me`, and replaying the token must fail. The reset response does not set login cookies.
 
+## Admin access verification
+
+1. Register and verify a user, then promote it with the interactive `npm run admin:promote` server-operator command. Never send a role through the public registration API.
+2. Log in with the promoted account; the frontend routes by the role returned by the API. In development, `GET http://localhost:4000/admin/profile` with the session cookie returns the verified administrator profile and records an audit event.
+3. A request without a session returns `401`; a customer session, unverified account, or expired session is rejected (`403` for an authenticated customer or unverified profile, `401` for an expired session). In production, admin login and routes currently return `503` until MFA is implemented and enforced.
+
 ## Verification
 
 From `backend/`:
 
-- `npm test` runs registration, login, email verification, and password reset unit tests.
-- `npm run test:integration` runs PostgreSQL-backed authentication and password reset lifecycle tests. It requires migrations to be applied and the PostgreSQL connection (including the SSH tunnel, if used) to be reachable.
+- `npm test` runs registration, login, email verification, password reset, and admin MFA gate unit tests.
+- `npm run test:integration` runs PostgreSQL-backed authentication, password reset, and admin role/session tests. It requires migrations to be applied and the PostgreSQL connection (including the SSH tunnel, if used) to be reachable.
 - `npm run build` generates Prisma Client and compiles NestJS.
 
 ## Frontend

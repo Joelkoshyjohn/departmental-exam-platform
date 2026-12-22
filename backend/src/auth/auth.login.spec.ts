@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as argon2 from "argon2";
 import { plainToInstance } from "class-transformer";
-import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { validate } from "class-validator";
 import { ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -125,6 +125,22 @@ test("unverified users are blocked unless the development-only bypass is explici
     else process.env.NODE_ENV = previousNodeEnv;
     if (previousBypass === undefined) delete process.env.AUTH_ALLOW_UNVERIFIED_LOGIN;
     else process.env.AUTH_ALLOW_UNVERIFIED_LOGIN = previousBypass;
+  }
+});
+
+test("verified administrator login is blocked in production until MFA is enforced", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    const admin: TestUser = {
+      ...verifiedUser,
+      role: Role.ADMIN,
+      passwordHash: await argon2.hash(password),
+    };
+    await assert.rejects(service(admin).login(loginDto()), ServiceUnavailableException);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
   }
 });
 
