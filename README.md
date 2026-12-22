@@ -93,6 +93,12 @@ Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settin
 
 The app provides TOTP-based login and enrollment, not an automated account recovery channel. A verified administrator who loses both their authenticator and all recovery codes must contact an authorized server operator for the audited reset procedure. Keep the encryption key backed up through the operator's secret-management process.
 
+## Question Bank CMS Stage 1
+
+The private administrative CMS backend provides configurable seeded categories (KSR Higher, KSR Lower, KFC, KTC, MOP and Accounts & Audit), exams, subjects, topics, examination papers, paper-specific scoring policies and manual draft questions. It stores source-document metadata, answer-key references, original question numbers, Unicode text, four ordered options, booklet-specific option mappings, and lifecycle/version foundations. Published question versions and their options/mappings are protected by PostgreSQL immutability triggers. Records use archival; no permanent deletion API exists.
+
+The Stage 1 API is restricted to the current ADMIN and SUPER_ADMIN roles and requires a verified MFA session and CSRF validation for writes. EDITOR/REVIEWER access is unchanged pending the SRS permission matrix. Drafts and answer keys have no public endpoint. Publishing, review workflows, OCR, import, and full CMS screens are out of scope. See [Question Bank CMS API and Postman examples](docs/question-bank-api.md). Apply the additive schema with `cd backend && npm run db:migrate:deploy`.
+
 ## Verification
 
 From `backend/`:

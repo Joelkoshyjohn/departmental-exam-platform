@@ -27,26 +27,41 @@ enum AdminMfaChallengePurpose {
   ENROLLMENT
 }
 
+enum QuestionLifecycle {
+  DRAFT
+  VALIDATED
+  PENDING_REVIEW
+  APPROVED
+  PUBLISHED
+  WITHDRAWN
+  SUPERSEDED
+}
+
 model User {
-  id                  String               @id @default(uuid()) @db.Uuid
-  name                String
+  id                        String                 @id @default(uuid()) @db.Uuid
+  name                      String
   /// Stored lowercase and trimmed; the initial migration enforces this constraint.
-  email               String               @unique @db.VarChar(320)
-  passwordHash        String
-  role                Role                 @default(CUSTOMER)
-  emailVerifiedAt     DateTime?
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  sessions            Session[]
-  verificationTokens  VerificationToken[]
-  passwordResetTokens PasswordResetToken[]
-  adminAuditEvents    AdminAuditLog[]      @relation("AdminAuditActor")
-  adminMfaChallenges  AdminMfaChallenge[]
-  adminMfaRecoveryCodes AdminMfaRecoveryCode[]
-  mfaSecretEncrypted  String?              @db.Text
-  mfaEnabledAt        DateTime?
-  mfaLastUsedStep     BigInt?
+  email                     String                 @unique @db.VarChar(320)
+  passwordHash              String
+  role                      Role                   @default(CUSTOMER)
+  emailVerifiedAt           DateTime?
+  createdAt                 DateTime               @default(now())
+  updatedAt                 DateTime               @updatedAt
+  sessions                  Session[]
+  verificationTokens        VerificationToken[]
+  passwordResetTokens       PasswordResetToken[]
+  adminAuditEvents          AdminAuditLog[]        @relation("AdminAuditActor")
+  adminMfaChallenges        AdminMfaChallenge[]
+  adminMfaRecoveryCodes     AdminMfaRecoveryCode[]
+  mfaSecretEncrypted        String?                @db.Text
+  mfaEnabledAt              DateTime?
+  mfaLastUsedStep           BigInt?
   mfaEnrollmentAuthorizedAt DateTime?
+  createdExams              Exam[]                 @relation("ExamCreatedBy")
+  createdSubjects           Subject[]              @relation("SubjectCreatedBy")
+  createdTopics             Topic[]                @relation("TopicCreatedBy")
+  createdPapers             ExaminationPaper[]     @relation("PaperCreatedBy")
+  createdQuestions          Question[]             @relation("QuestionCreatedBy")
 }
 
 model Session {
@@ -97,29 +112,32 @@ model PasswordResetRateLimit {
 }
 
 model AdminAuditLog {
-  id           String              @id @default(uuid()) @db.Uuid
-  actorType    AdminAuditActorType @default(USER)
-  actorUserId  String?             @db.Uuid
-  targetUserId String?             @db.Uuid
-  action       String              @db.VarChar(120)
-  createdAt    DateTime            @default(now())
-  actor        User?               @relation("AdminAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  id             String              @id @default(uuid()) @db.Uuid
+  actorType      AdminAuditActorType @default(USER)
+  actorUserId    String?             @db.Uuid
+  targetUserId   String?             @db.Uuid
+  targetType     String?             @db.VarChar(80)
+  targetRecordId String?             @db.Uuid
+  action         String              @db.VarChar(120)
+  createdAt      DateTime            @default(now())
+  actor          User?               @relation("AdminAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([actorUserId, createdAt])
   @@index([targetUserId, createdAt])
+  @@index([targetType, targetRecordId, createdAt])
 }
 
 model AdminMfaChallenge {
-  id                    String                   @id @default(uuid()) @db.Uuid
-  tokenHash             String                   @unique @db.Char(64)
-  userId                String                   @db.Uuid
-  purpose               AdminMfaChallengePurpose
-  expiresAt             DateTime
-  attempts              Int                      @default(0)
-  consumedAt            DateTime?
+  id                     String                   @id @default(uuid()) @db.Uuid
+  tokenHash              String                   @unique @db.Char(64)
+  userId                 String                   @db.Uuid
+  purpose                AdminMfaChallengePurpose
+  expiresAt              DateTime
+  attempts               Int                      @default(0)
+  consumedAt             DateTime?
   pendingSecretEncrypted String?                  @db.Text
-  createdAt             DateTime                 @default(now())
-  user                  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt              DateTime                 @default(now())
+  user                   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, purpose])
   @@index([expiresAt])
@@ -133,4 +151,220 @@ model AdminMfaRecoveryCode {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model ExamCategory {
+  id          String    @id @default(uuid()) @db.Uuid
+  code        String    @unique @db.VarChar(40)
+  name        String    @db.VarChar(120)
+  description String?   @db.Text
+  isActive    Boolean   @default(true)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  exams       Exam[]
+}
+
+model Exam {
+  id          String       @id @default(uuid()) @db.Uuid
+  categoryId  String       @db.Uuid
+  code        String       @db.VarChar(80)
+  name        String       @db.VarChar(200)
+  description String?      @db.Text
+  archivedAt  DateTime?
+  createdById String       @db.Uuid
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  category    ExamCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy   User         @relation("ExamCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  subjects    Subject[]
+
+  @@unique([categoryId, code])
+  @@index([archivedAt])
+  @@index([name])
+}
+
+model Subject {
+  id          String             @id @default(uuid()) @db.Uuid
+  examId      String             @db.Uuid
+  code        String             @db.VarChar(80)
+  name        String             @db.VarChar(200)
+  description String?            @db.Text
+  archivedAt  DateTime?
+  createdById String             @db.Uuid
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  exam        Exam               @relation(fields: [examId], references: [id], onDelete: Restrict)
+  createdBy   User               @relation("SubjectCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  topics      Topic[]
+  papers      ExaminationPaper[]
+
+  @@unique([examId, code])
+  @@index([archivedAt])
+  @@index([name])
+}
+
+model Topic {
+  id          String          @id @default(uuid()) @db.Uuid
+  subjectId   String          @db.Uuid
+  code        String          @db.VarChar(80)
+  name        String          @db.VarChar(200)
+  description String?         @db.Text
+  archivedAt  DateTime?
+  createdById String          @db.Uuid
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  subject     Subject         @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  createdBy   User            @relation("TopicCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  questions   QuestionTopic[]
+
+  @@unique([subjectId, code])
+  @@index([archivedAt])
+  @@index([name])
+}
+
+model SourceDocument {
+  id               String             @id @default(uuid()) @db.Uuid
+  originalFileName String             @db.VarChar(255)
+  mimeType         String             @db.VarChar(120)
+  sha256           String             @db.Char(64)
+  storageReference String             @db.VarChar(500)
+  pageCount        Int?
+  metadata         Json?
+  createdAt        DateTime           @default(now())
+  papers           ExaminationPaper[] @relation("PaperSource")
+  answerKeys       ExaminationPaper[] @relation("PaperAnswerKeySource")
+  questionVersions QuestionVersion[]
+}
+
+model ExaminationPaper {
+  id                        String              @id @default(uuid()) @db.Uuid
+  subjectId                 String              @db.Uuid
+  paperYear                 Int
+  session                   String              @db.VarChar(80)
+  paperCode                 String              @db.VarChar(80)
+  bookletCode               String              @db.VarChar(80)
+  examDate                  DateTime?           @db.Date
+  sourceDocumentId          String?             @db.Uuid
+  answerKeyDocumentId       String?             @db.Uuid
+  officialAnswerKeyRef      String?             @db.VarChar(255)
+  officialAnswerKeyMetadata Json?
+  archivedAt                DateTime?
+  createdById               String              @db.Uuid
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+  subject                   Subject             @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  sourceDocument            SourceDocument?     @relation("PaperSource", fields: [sourceDocumentId], references: [id], onDelete: Restrict)
+  answerKeyDocument         SourceDocument?     @relation("PaperAnswerKeySource", fields: [answerKeyDocumentId], references: [id], onDelete: Restrict)
+  createdBy                 User                @relation("PaperCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  scoringPolicy             PaperScoringPolicy?
+  booklets                  PaperBooklet[]
+  questions                 Question[]
+
+  @@unique([subjectId, paperYear, session, paperCode])
+  @@index([paperYear, session])
+  @@index([archivedAt])
+}
+
+model PaperScoringPolicy {
+  id              String           @id @default(uuid()) @db.Uuid
+  paperId         String           @unique @db.Uuid
+  correctMarks    Decimal          @db.Decimal(8, 3)
+  incorrectMarks  Decimal          @db.Decimal(8, 3)
+  unansweredMarks Decimal          @db.Decimal(8, 3)
+  policyReference String?          @db.VarChar(255)
+  metadata        Json?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  paper           ExaminationPaper @relation(fields: [paperId], references: [id], onDelete: Restrict)
+}
+
+model PaperBooklet {
+  id       String                   @id @default(uuid()) @db.Uuid
+  paperId  String                   @db.Uuid
+  code     String                   @db.VarChar(80)
+  paper    ExaminationPaper         @relation(fields: [paperId], references: [id], onDelete: Restrict)
+  mappings BookletQuestionMapping[]
+
+  @@unique([paperId, code])
+}
+
+model Question {
+  id                     String            @id @default(uuid()) @db.Uuid
+  paperId                String            @db.Uuid
+  originalQuestionNumber String            @db.VarChar(40)
+  lifecycle              QuestionLifecycle @default(DRAFT)
+  archivedAt             DateTime?
+  createdById            String            @db.Uuid
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  paper                  ExaminationPaper  @relation(fields: [paperId], references: [id], onDelete: Restrict)
+  createdBy              User              @relation("QuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  versions               QuestionVersion[]
+  topics                 QuestionTopic[]
+
+  @@unique([paperId, originalQuestionNumber])
+  @@index([lifecycle, archivedAt])
+}
+
+model QuestionVersion {
+  id                     String                   @id @default(uuid()) @db.Uuid
+  questionId             String                   @db.Uuid
+  version                Int
+  lifecycle              QuestionLifecycle        @default(DRAFT)
+  questionText           String                   @db.Text
+  explanation            String?                  @db.Text
+  correctOptionKey       String?                  @db.VarChar(1)
+  unresolvedReason       String?                  @db.Text
+  sourceDocumentId       String?                  @db.Uuid
+  sourcePage             Int?
+  officialAnswerKeyPage  Int?
+  officialAnswerKeyRef   String?                  @db.VarChar(255)
+  officialAnswerMetadata Json?
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+  question               Question                 @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  sourceDocument         SourceDocument?          @relation(fields: [sourceDocumentId], references: [id], onDelete: Restrict)
+  options                AnswerOption[]
+  bookletMappings        BookletQuestionMapping[]
+
+  @@unique([questionId, version])
+  @@index([lifecycle])
+}
+
+model QuestionTopic {
+  questionId String   @db.Uuid
+  topicId    String   @db.Uuid
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  topic      Topic    @relation(fields: [topicId], references: [id], onDelete: Restrict)
+
+  @@id([questionId, topicId])
+  @@index([topicId])
+}
+
+model AnswerOption {
+  id                String          @id @default(uuid()) @db.Uuid
+  questionVersionId String          @db.Uuid
+  optionKey         String          @db.VarChar(1)
+  originalOrder     Int
+  optionText        String          @db.Text
+  questionVersion   QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([questionVersionId, optionKey])
+  @@unique([questionVersionId, originalOrder])
+}
+
+model BookletQuestionMapping {
+  id                       String          @id @default(uuid()) @db.Uuid
+  paperBookletId           String          @db.Uuid
+  questionVersionId        String          @db.Uuid
+  originalQuestionNumber   String          @db.VarChar(40)
+  optionOrder              Json
+  officialCorrectOptionKey String?         @db.VarChar(1)
+  answerKeyPage            Int?
+  paperBooklet             PaperBooklet    @relation(fields: [paperBookletId], references: [id], onDelete: Restrict)
+  questionVersion          QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([paperBookletId, originalQuestionNumber])
+  @@index([questionVersionId])
 }

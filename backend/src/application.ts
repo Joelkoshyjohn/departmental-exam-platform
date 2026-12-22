@@ -22,7 +22,7 @@ export async function createApplication() {
   app.enableCors({
     origin: configuredWebOrigin(),
     credentials: true,
-    methods: ["GET", "POST", "OPTIONS"],
+    methods: ["GET", "POST", "PATCH", "OPTIONS"],
     allowedHeaders: ["Content-Type", "X-CSRF-Token"],
   });
   return app;
