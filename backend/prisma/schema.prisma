@@ -37,6 +37,26 @@ enum QuestionLifecycle {
   SUPERSEDED
 }
 
+enum QuestionSourceDisposition {
+  ACTIVE
+  DELETED
+  UNRESOLVED
+}
+
+enum ImportBatchStatus {
+  VALIDATION_FAILED
+  PROCESSING
+  IMPORTED
+  FAILED
+  CANCELLED
+}
+
+enum ReproductionPermissionStatus {
+  UNKNOWN
+  CONFIRMED
+  NOT_GRANTED
+}
+
 model User {
   id                        String                 @id @default(uuid()) @db.Uuid
   name                      String
@@ -62,6 +82,8 @@ model User {
   createdTopics             Topic[]                @relation("TopicCreatedBy")
   createdPapers             ExaminationPaper[]     @relation("PaperCreatedBy")
   createdQuestions          Question[]             @relation("QuestionCreatedBy")
+  uploadedDocuments         SourceDocument[]       @relation("SourceDocumentUploader")
+  questionImportBatches     ImportBatch[]          @relation("QuestionImportCreatedBy")
 }
 
 model Session {
@@ -224,17 +246,25 @@ model Topic {
 }
 
 model SourceDocument {
-  id               String             @id @default(uuid()) @db.Uuid
-  originalFileName String             @db.VarChar(255)
-  mimeType         String             @db.VarChar(120)
-  sha256           String             @db.Char(64)
-  storageReference String             @db.VarChar(500)
-  pageCount        Int?
-  metadata         Json?
-  createdAt        DateTime           @default(now())
-  papers           ExaminationPaper[] @relation("PaperSource")
-  answerKeys       ExaminationPaper[] @relation("PaperAnswerKeySource")
-  questionVersions QuestionVersion[]
+  id                           String                       @id @default(uuid()) @db.Uuid
+  originalFileName             String                       @db.VarChar(255)
+  mimeType                     String                       @db.VarChar(120)
+  sha256                       String                       @db.Char(64)
+  storageReference             String                       @db.VarChar(500)
+  pageCount                    Int?
+  metadata                     Json?
+  provenance                   String?                      @db.VarChar(2000)
+  sourceOwner                  String?                      @db.VarChar(500)
+  reproductionPermissionStatus ReproductionPermissionStatus @default(UNKNOWN)
+  permissionEvidenceRef        String?                      @db.VarChar(500)
+  uploadedById                 String?                      @db.Uuid
+  importBatchId                String?                      @db.Uuid
+  uploadedBy                   User?                        @relation("SourceDocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  importBatch                  ImportBatch?                 @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
+  createdAt                    DateTime                     @default(now())
+  papers                       ExaminationPaper[]           @relation("PaperSource")
+  answerKeys                   ExaminationPaper[]           @relation("PaperAnswerKeySource")
+  questionVersions             QuestionVersion[]
 }
 
 model ExaminationPaper {
@@ -248,6 +278,7 @@ model ExaminationPaper {
   sourceDocumentId          String?             @db.Uuid
   answerKeyDocumentId       String?             @db.Uuid
   officialAnswerKeyRef      String?             @db.VarChar(255)
+  scoringPolicyReference    String?             @db.VarChar(255)
   officialAnswerKeyMetadata Json?
   archivedAt                DateTime?
   createdById               String              @db.Uuid
@@ -260,6 +291,7 @@ model ExaminationPaper {
   scoringPolicy             PaperScoringPolicy?
   booklets                  PaperBooklet[]
   questions                 Question[]
+  importBatches             ImportBatch[]
 
   @@unique([subjectId, paperYear, session, paperCode])
   @@index([paperYear, session])
@@ -290,18 +322,21 @@ model PaperBooklet {
 }
 
 model Question {
-  id                     String            @id @default(uuid()) @db.Uuid
-  paperId                String            @db.Uuid
-  originalQuestionNumber String            @db.VarChar(40)
-  lifecycle              QuestionLifecycle @default(DRAFT)
+  id                     String                    @id @default(uuid()) @db.Uuid
+  paperId                String                    @db.Uuid
+  originalQuestionNumber String                    @db.VarChar(40)
+  lifecycle              QuestionLifecycle         @default(DRAFT)
+  sourceDisposition      QuestionSourceDisposition @default(ACTIVE)
+  importBatchId          String?                   @db.Uuid
   archivedAt             DateTime?
-  createdById            String            @db.Uuid
-  createdAt              DateTime          @default(now())
-  updatedAt              DateTime          @updatedAt
-  paper                  ExaminationPaper  @relation(fields: [paperId], references: [id], onDelete: Restrict)
-  createdBy              User              @relation("QuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdById            String                    @db.Uuid
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+  paper                  ExaminationPaper          @relation(fields: [paperId], references: [id], onDelete: Restrict)
+  createdBy              User                      @relation("QuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   versions               QuestionVersion[]
   topics                 QuestionTopic[]
+  importBatch            ImportBatch?              @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
 
   @@unique([paperId, originalQuestionNumber])
   @@index([lifecycle, archivedAt])
@@ -312,8 +347,12 @@ model QuestionVersion {
   questionId             String                   @db.Uuid
   version                Int
   lifecycle              QuestionLifecycle        @default(DRAFT)
-  questionText           String                   @db.Text
+  questionText           String?                  @db.Text
+  questionTextMl         String?                  @db.Text
   explanation            String?                  @db.Text
+  explanationMl          String?                  @db.Text
+  assets                 Json?
+  ruleReferences         Json?
   correctOptionKey       String?                  @db.VarChar(1)
   unresolvedReason       String?                  @db.Text
   sourceDocumentId       String?                  @db.Uuid
@@ -347,7 +386,8 @@ model AnswerOption {
   questionVersionId String          @db.Uuid
   optionKey         String          @db.VarChar(1)
   originalOrder     Int
-  optionText        String          @db.Text
+  optionText        String?         @db.Text
+  optionTextMl      String?         @db.Text
   questionVersion   QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
 
   @@unique([questionVersionId, optionKey])
@@ -367,4 +407,29 @@ model BookletQuestionMapping {
 
   @@unique([paperBookletId, originalQuestionNumber])
   @@index([questionVersionId])
+}
+
+model ImportBatch {
+  id                 String            @id @default(uuid()) @db.Uuid
+  status             ImportBatchStatus @default(PROCESSING)
+  schemaVersion      Int
+  requestFingerprint String            @unique @db.Char(64)
+  idempotencyKey     String?           @unique @db.VarChar(200)
+  manifest           Json
+  questionCount      Int
+  validationErrors   Json?
+  failureCode        String?           @db.VarChar(80)
+  retryCount         Int               @default(0)
+  createdById        String            @db.Uuid
+  paperId            String?           @db.Uuid
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  cancelledAt        DateTime?
+  createdBy          User              @relation("QuestionImportCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  documents          SourceDocument[]
+  questions          Question[]
+  paper              ExaminationPaper? @relation(fields: [paperId], references: [id], onDelete: Restrict)
+
+  @@index([createdById, createdAt])
+  @@index([status, createdAt])
 }

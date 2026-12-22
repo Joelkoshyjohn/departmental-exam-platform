@@ -26,6 +26,35 @@ List responses are `{ "items": [], "page": 1, "pageSize": 25, "total": 0, "pageC
 
 ## Postman examples
 
+## Stage 2: secure document import
+
+Stage 2 adds private PDF/JSON upload and import APIs under the same ADMIN/SUPER_ADMIN, verified email, live MFA session and CSRF policy. Imports create draft questions only. The API does not run OCR, generate translations/answers, approve, or publish. Source PDFs and manifests are checksum-recorded and kept in private storage. ClamAV is required for upload and preview; requests fail closed when the scanner is not configured or unavailable. In development, `backend/docker-compose.yml` starts ClamAV on loopback port 3310. The scanner performs signature and malware checks; PDFs are parsed and active action/embedded-file structures are rejected. This does not replace operator review of source permissions or content.
+
+Configure `DOCUMENT_STORAGE_DIR` to a persistent private directory outside web roots and build outputs. Defaults are 25 MiB per PDF, 5 MiB JSON, 2,000 pages, and 500 questions. `DOCUMENT_SCANNER_HOST`, `DOCUMENT_SCANNER_PORT`, and `DOCUMENT_SCANNER_TIMEOUT_MS` control clamd. Do not set the scanner host to a public untrusted service. The local Compose service may take time to download virus definitions on its first start.
+
+The canonical strict JSON Schema is [question-bank-import-v1.schema.json](schemas/question-bank-import-v1.schema.json), with a complete synthetic bilingual example at [question-bank-import-v1.example.json](examples/question-bank-import-v1.example.json). The project did not contain SRS Section 08 during implementation; v1 follows the available Stage 1 Prisma model and the Stage 2 requirements. `sourceDocuments.questionPaper` and optional `answerKey` describe the multipart PDF fields; the server assigns UUIDs to uploaded files. `questionPaperPage`, `answerKeyPage`, and asset references retain page-level provenance. Unknown fields, unsupported versions, invalid references, missing answer mappings, undeclared identities, and nonmatching counts are rejected. `DELETED` and `UNRESOLVED` entries require a null answer; no answer or language is generated.
+
+| Method | Route | Request | Purpose |
+| --- | --- | --- | --- |
+| GET | `/admin/question-bank/imports/schema` | — | Return supported v1 JSON Schema |
+| POST | `/admin/question-bank/documents` | multipart `file` plus provenance fields | Scan, checksum and privately store a source PDF or UTF-8 JSON |
+| GET | `/admin/question-bank/documents/:id` | — | Audited authorized attachment retrieval |
+| POST | `/admin/question-bank/imports/preview` | multipart `manifest`, `questionPaper`, optional `answerKey` | Scan and validate only; does not persist/import files |
+| POST | `/admin/question-bank/imports` | same multipart fields plus `Idempotency-Key` | Stage source documents and create draft question versions |
+| GET | `/admin/question-bank/imports` | `page`, `pageSize`, `search` | List import batches |
+| GET | `/admin/question-bank/imports/:id` | — | Batch state, structured validation errors and document metadata |
+| GET | `/admin/question-bank/imports/:id/questions` | `page`, `pageSize` | View imported draft questions and options |
+| POST | `/admin/question-bank/imports/:id/retry` | — | Retry a failed complete batch |
+| POST | `/admin/question-bank/imports/:id/cancel` | — | Cancel a failed or validation-failed batch |
+
+For Postman, use **Body → form-data**. Set `manifest` to File (JSON), `questionPaper` to File (PDF), and `answerKey` to File only when `answerKeyUsesQuestionPaper` is false. Set the admin session cookies, `Origin: http://localhost:3000`, `X-CSRF-Token`, and an `Idempotency-Key` (8–200 letters, digits, `_`, `.`, `:`, or `-`) on writes. Preview first; then create. Repeating an identical create with the same key returns the existing batch. A conflicting key returns `409`. Use the returned batch UUID to inspect status and drafts. A validation-failed batch stores validation metadata only; correct the source and use a new idempotency key.
+
+Do not place API credentials, scanner credentials, original content or secrets in the JSON. Uploaded files receive server-generated names and are never served by public URLs. Retrieval returns an attachment with no-store and nosniff headers and writes an audit event. The current direct document upload expects form fields `provenance`, `sourceOwner`, and `reproductionPermissionStatus` (`UNKNOWN`, `CONFIRMED`, or `NOT_GRANTED`); a `NOT_GRANTED` source cannot be persisted.
+
+Multipart preview example (Postman form-data): `manifest=@question-bank-import-v1.example.json`, `questionPaper=@authorized-question-paper.pdf`; send session cookies, `Origin` and `X-CSRF-Token`. JSON is accepted as UTF-8. File extensions and declared MIME types must match the content. There is no public route for imported questions or official answers.
+
+The initial request has all-or-nothing validation, and question/paper creation uses one PostgreSQL transaction. Source documents are persisted before the question transaction so a failed transaction can be retried; the batch is marked `FAILED` and is not visible to customers. Import batches are idempotent by a content fingerprint and optional unique key. Similar-question suggestions are advisory only and never merge records.
+
 Create an exam:
 
 ```http

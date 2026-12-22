@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://departmental-exam-platform.local/schemas/question-bank-import-v1.schema.json",
+  "title": "Departmental Exam Platform question bank import v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "exam", "paper", "sourceDocuments", "questions"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "exam": {
+      "type": "object", "additionalProperties": false,
+      "required": ["categoryCode", "examCode", "subjectCode", "year", "session", "examDate"],
+      "properties": {
+        "categoryCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "examCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subjectCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "year": { "type": "integer", "minimum": 1900, "maximum": 2200 },
+        "session": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "examDate": { "type": ["string", "null"], "format": "date" }
+      }
+    },
+    "paper": {
+      "type": "object", "additionalProperties": false,
+      "required": ["paperCode", "bookletCode", "questionCount", "scoringPolicyReference", "answerKeyReference"],
+      "properties": {
+        "paperCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bookletCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "questionCount": { "type": "integer", "minimum": 1, "maximum": 2000 },
+        "scoringPolicyReference": { "type": ["string", "null"], "maxLength": 255 },
+        "answerKeyReference": { "type": ["string", "null"], "maxLength": 255 },
+        "additionalBookletCodes": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
+      }
+    },
+    "sourceDocuments": {
+      "type": "object", "additionalProperties": false,
+      "required": ["questionPaper", "answerKeyUsesQuestionPaper"],
+      "properties": {
+        "questionPaper": { "$ref": "#/$defs/provenance" },
+        "answerKey": { "$ref": "#/$defs/provenance" },
+        "answerKeyUsesQuestionPaper": { "type": "boolean" }
+      },
+      "allOf": [{
+        "if": { "properties": { "answerKeyUsesQuestionPaper": { "const": false } }, "required": ["answerKeyUsesQuestionPaper"] },
+        "then": { "required": ["answerKey"], "properties": { "answerKey": { "$ref": "#/$defs/provenance" } } }
+      }]
+    },
+    "questions": {
+      "type": "array", "minItems": 1, "maxItems": 2000,
+      "items": { "$ref": "#/$defs/question" }
+    }
+  },
+  "$defs": {
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provenance", "sourceOwner", "reproductionPermissionStatus"],
+      "properties": {
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "sourceOwner": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "reproductionPermissionStatus": { "enum": ["UNKNOWN", "CONFIRMED", "NOT_GRANTED"] },
+        "permissionEvidenceRef": { "type": ["string", "null"], "maxLength": 500 }
+      }
+    },
+    "bilingualText": {
+      "type": "object", "additionalProperties": false,
+      "required": ["en", "ml"],
+      "properties": {
+        "en": { "type": ["string", "null"], "maxLength": 30000 },
+        "ml": { "type": ["string", "null"], "maxLength": 30000 }
+      }
+    },
+    "question": {
+      "type": "object", "additionalProperties": false,
+      "required": ["originalQuestionNumber", "state", "questionText", "options", "correctAnswer", "explanation", "topics", "ruleReferences", "questionPaperPage", "answerKeyPage", "assetReferences"],
+      "properties": {
+        "originalQuestionNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "state": { "enum": ["ACTIVE", "DELETED", "UNRESOLVED"] },
+        "questionText": { "$ref": "#/$defs/bilingualText" },
+        "options": {
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["key", "originalOrder", "text"],
+            "properties": {
+              "key": { "enum": ["A", "B", "C", "D"] },
+              "originalOrder": { "type": "integer", "minimum": 1, "maximum": 4 },
+              "text": { "$ref": "#/$defs/bilingualText" }
+            }
+          }
+        },
+        "correctAnswer": { "enum": ["A", "B", "C", "D", null] },
+        "unresolvedReason": { "type": ["string", "null"], "maxLength": 2000 },
+        "explanation": { "anyOf": [{ "$ref": "#/$defs/bilingualText" }, { "type": "null" }] },
+        "topics": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+        "ruleReferences": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 255 } },
+        "questionPaperPage": { "type": "integer", "minimum": 1 },
+        "answerKeyPage": { "type": ["integer", "null"], "minimum": 1 },
+        "assetReferences": {
+          "type": "array", "maxItems": 50,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["sourceDocumentId", "page"],
+            "properties": { "sourceDocumentId": { "type": "string", "format": "uuid" }, "page": { "type": "integer", "minimum": 1 } }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "ACTIVE" } }, "required": ["state"] }, "then": { "properties": { "correctAnswer": { "enum": ["A", "B", "C", "D"] } }, "anyOf": [{ "properties": { "questionText": { "type": "object", "properties": { "en": { "type": "string", "minLength": 1 } } } } }, { "properties": { "questionText": { "type": "object", "properties": { "ml": { "type": "string", "minLength": 1 } } } } }] } },
+        { "if": { "properties": { "state": { "enum": ["DELETED", "UNRESOLVED"] } }, "required": ["state"] }, "then": { "properties": { "correctAnswer": { "const": null }, "unresolvedReason": { "type": ["string", "null"] } }, "required": ["unresolvedReason"] } },
+        { "properties": { "options": { "type": "array", "minItems": 4, "maxItems": 4 } } }
+      ]
+    }
+  }
+}

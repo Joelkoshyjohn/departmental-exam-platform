@@ -1,0 +1,209 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { createHash } from "node:crypto";
+import { ImportBatchStatus, QuestionLifecycle, QuestionSourceDisposition } from "../generated/prisma/client";
+import { AuthenticatedUser } from "../auth/auth.types";
+import { PrismaService } from "../prisma/prisma.service";
+import { CheckedUpload, DocumentSecurityService } from "./document-security.service";
+import { ImportManifestV1, QUESTION_BANK_IMPORT_SCHEMA, validateQuestionBankImportV1 } from "./question-bank-import.contract";
+import { SourceProvenanceDto } from "./question-bank-import.dto";
+
+@Injectable()
+export class QuestionBankImportService {
+  constructor(private readonly prisma: PrismaService, private readonly documents: DocumentSecurityService) {}
+  schema() { return QUESTION_BANK_IMPORT_SCHEMA; }
+
+  async inspectInputs(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf?: Express.Multer.File) {
+    const [json, question, answer] = await Promise.all([
+      this.documents.inspect(manifestFile, "json"), this.documents.inspect(questionPdf, "pdf"),
+      answerPdf ? this.documents.inspect(answerPdf, "pdf") : Promise.resolve(undefined),
+    ]);
+    if (answer && answer.sha256 === question.sha256) throw new UnprocessableEntityException("Question and answer-key uploads must be distinct source documents");
+    let manifest: unknown;
+    try { manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json.buffer)); }
+    catch { throw new UnprocessableEntityException("Manifest is not valid UTF-8 JSON"); }
+    if (!validateQuestionBankImportV1(manifest)) throw new UnprocessableEntityException({ message: "Manifest does not match the supported import schema", errors: validateQuestionBankImportV1.errors?.map(({ instancePath, keyword }) => ({ instancePath, keyword })) });
+    const data = manifest as unknown as ImportManifestV1;
+    const errors = [...this.validateManifest(data, question.pageCount!, answer?.pageCount ?? undefined), ...await this.validateRelationships(data)];
+    return { manifest: data, json, question, answer, errors };
+  }
+
+  async preview(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf?: Express.Multer.File) {
+    const input = await this.inspectInputs(manifestFile, questionPdf, answerPdf);
+    return { valid: input.errors.length === 0, questionCount: input.manifest.questions.length, paper: input.manifest.paper, errors: input.errors, duplicateQuestionNumbers: await this.findDuplicateNumbers(input.manifest), similarQuestionSuggestions: await this.similarSuggestions(input.manifest) };
+  }
+
+  async create(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf: Express.Multer.File | undefined, idempotencyKey: string, actor: AuthenticatedUser) {
+    if (!/^[\w.:-]{8,200}$/.test(idempotencyKey)) throw new BadRequestException("A valid Idempotency-Key header is required");
+    const input = await this.inspectInputs(manifestFile, questionPdf, answerPdf);
+    const fingerprint = createHash("sha256").update(JSON.stringify(input.manifest)).update(input.json.sha256).update(input.question.sha256).update(input.answer?.sha256 ?? "").digest("hex");
+    const prior = await this.prisma.importBatch.findFirst({ where: { OR: [{ requestFingerprint: fingerprint }, { idempotencyKey }] } });
+    if (prior) {
+      if (prior.requestFingerprint !== fingerprint) throw new ConflictException("Idempotency key was already used for a different import");
+      return prior;
+    }
+    if (input.errors.length) return this.prisma.importBatch.create({ data: { status: ImportBatchStatus.VALIDATION_FAILED, schemaVersion: 1, requestFingerprint: fingerprint, idempotencyKey, manifest: input.manifest as never, questionCount: input.manifest.questions.length, validationErrors: input.errors as never, createdById: actor.id } });
+
+    const paperMeta = await this.resolvePaper(input.manifest);
+    const saved: string[] = [];
+    let batchId: string | undefined;
+    let documentsPersisted = false;
+    try {
+      const batch = await this.prisma.importBatch.create({ data: { status: ImportBatchStatus.PROCESSING, schemaVersion: 1, requestFingerprint: fingerprint, idempotencyKey, manifest: input.manifest as never, questionCount: input.manifest.questions.length, createdById: actor.id } });
+      batchId = batch.id;
+      const questionDoc = await this.documents.persistBatchDocument(input.question, cleanProvenance(input.manifest.sourceDocuments.questionPaper), actor.id, batch.id); saved.push(questionDoc.storageReference);
+      const answerDoc = input.answer && input.manifest.sourceDocuments.answerKey ? await this.documents.persistBatchDocument(input.answer, cleanProvenance(input.manifest.sourceDocuments.answerKey), actor.id, batch.id) : undefined;
+      if (answerDoc) saved.push(answerDoc.storageReference);
+      const jsonDoc = await this.documents.persistBatchDocument(input.json, cleanProvenance(input.manifest.sourceDocuments.questionPaper), actor.id, batch.id); saved.push(jsonDoc.storageReference);
+      const docs = await this.prisma.$transaction(async (tx) => {
+        const qd = await tx.sourceDocument.create({ data: questionDoc.create });
+        const ad = answerDoc ? await tx.sourceDocument.create({ data: answerDoc.create }) : qd;
+        const jd = await tx.sourceDocument.create({ data: jsonDoc.create });
+        return { qd, ad, jd };
+      });
+      documentsPersisted = true;
+      const imported = await this.importQuestions(input.manifest, paperMeta.subjectId, actor.id, batch.id, docs.qd.id, docs.ad.id);
+      return await this.prisma.importBatch.update({ where: { id: batch.id }, data: { status: ImportBatchStatus.IMPORTED, paperId: imported.paperId }, include: { documents: { select: { id: true, originalFileName: true, mimeType: true, sha256: true } }, _count: { select: { questions: true } } } });
+    } catch (error) {
+      if ((error as { code?: string })?.code === "P2002") {
+        const concurrent = await this.prisma.importBatch.findFirst({ where: { OR: [{ requestFingerprint: fingerprint }, { idempotencyKey }] } });
+        if (concurrent?.requestFingerprint === fingerprint) return concurrent;
+        if (concurrent) throw new ConflictException("Idempotency key was already used for a different import");
+      }
+      if (!batchId) { await Promise.all(saved.map((ref) => this.documents.removePrivate(ref))); throw error; }
+      if (!documentsPersisted) await Promise.all(saved.map((ref) => this.documents.removePrivate(ref)));
+      await this.prisma.importBatch.update({ where: { id: batchId }, data: { status: ImportBatchStatus.FAILED, failureCode: "IMPORT_FAILED" } }).catch(() => undefined);
+      if (error instanceof ConflictException || error instanceof BadRequestException || error instanceof UnprocessableEntityException) throw error;
+      throw new UnprocessableEntityException({ message: "Import failed; the batch can be retried", batchId });
+    }
+  }
+
+  async list(page = 1, pageSize = 25, search?: string) {
+    const where = search ? { OR: [{ id: { contains: search, mode: "insensitive" as const } }, { idempotencyKey: { contains: search, mode: "insensitive" as const } }] } : {};
+    const [items, total] = await this.prisma.$transaction([this.prisma.importBatch.findMany({ where, orderBy: { createdAt: "desc" }, skip: (page - 1) * pageSize, take: pageSize, select: { id: true, status: true, schemaVersion: true, questionCount: true, validationErrors: true, failureCode: true, retryCount: true, paperId: true, createdAt: true, updatedAt: true } }), this.prisma.importBatch.count({ where })]);
+    return { items, page, pageSize, total, pageCount: Math.ceil(total / pageSize) };
+  }
+  async get(id: string) { const batch = await this.prisma.importBatch.findUnique({ where: { id }, include: { documents: { select: { id: true, originalFileName: true, mimeType: true, sha256: true, pageCount: true } }, _count: { select: { questions: true } } } }); if (!batch) throw new NotFoundException("Import batch not found"); return batch; }
+  async questions(id: string, page = 1, pageSize = 25) {
+    await this.get(id);
+    return this.prisma.question.findMany({ where: { importBatchId: id }, orderBy: { originalQuestionNumber: "asc" }, skip: (page - 1) * pageSize, take: pageSize, include: { versions: { where: { lifecycle: QuestionLifecycle.DRAFT }, orderBy: { version: "desc" }, take: 1, include: { options: { orderBy: { originalOrder: "asc" } } } } } });
+  }
+  async cancel(id: string, actor: AuthenticatedUser) {
+    const batch = await this.get(id);
+    if (batch.status !== ImportBatchStatus.FAILED && batch.status !== ImportBatchStatus.VALIDATION_FAILED) throw new ConflictException("Only failed or validation-failed batches can be cancelled");
+    await this.documents.purgeBatch(id);
+    await this.prisma.adminAuditLog.create({ data: { actorUserId: actor.id, targetType: "question_import", targetRecordId: id, action: "question_bank.import.cancelled" } });
+    return this.prisma.importBatch.update({ where: { id }, data: { status: ImportBatchStatus.CANCELLED, cancelledAt: new Date() } });
+  }
+
+  async retry(id: string, actor: AuthenticatedUser) {
+    const batch = await this.prisma.importBatch.findUnique({ where: { id }, include: { documents: { orderBy: { createdAt: "asc" } } } });
+    if (!batch) throw new NotFoundException("Import batch not found");
+    if (batch.status === ImportBatchStatus.IMPORTED) return batch;
+    if (batch.status !== ImportBatchStatus.FAILED) throw new ConflictException("Only failed batches can be retried");
+    const manifest = batch.manifest as unknown as ImportManifestV1;
+    const pdfs = batch.documents.filter((d) => d.mimeType === "application/pdf");
+    const json = batch.documents.find((d) => d.mimeType === "application/json");
+    const qdoc = pdfs[0];
+    const adoc = manifest.sourceDocuments.answerKeyUsesQuestionPaper ? qdoc : pdfs[1];
+    if (!qdoc || !adoc || !json) throw new ConflictException("This failed batch does not have a complete source set for retry");
+    const qChecked = await this.documents.inspectStored(qdoc, "pdf");
+    const aChecked = manifest.sourceDocuments.answerKeyUsesQuestionPaper ? undefined : await this.documents.inspectStored(adoc, "pdf");
+    await this.documents.inspectStored(json, "json");
+    const retryErrors = [...this.validateManifest(manifest, qChecked.pageCount ?? 0, aChecked?.pageCount ?? undefined), ...await this.validateRelationships(manifest)];
+    if (retryErrors.length) throw new UnprocessableEntityException({ message: "Stored batch no longer passes validation", errors: retryErrors });
+    const { subjectId } = await this.resolvePaper(manifest);
+    await this.importQuestions(manifest, subjectId, actor.id, batch.id, qdoc.id, adoc.id);
+    return this.prisma.importBatch.update({ where: { id }, data: { status: ImportBatchStatus.IMPORTED, retryCount: { increment: 1 }, failureCode: null } });
+  }
+
+  private validateManifest(m: ImportManifestV1, questionPages: number, answerPages?: number): string[] {
+    const errors: string[] = [];
+    if (m.paper.questionCount !== m.questions.length) errors.push("paper.questionCount does not equal questions.length");
+    if (m.questions.length > maxQuestions()) errors.push("Question count exceeds configured limit");
+    if (!m.sourceDocuments.answerKeyUsesQuestionPaper && !answerPages) errors.push("Separate answer key PDF is required");
+    if (m.sourceDocuments.answerKeyUsesQuestionPaper && answerPages) errors.push("Do not upload answerKey when answerKeyUsesQuestionPaper is true");
+    const numbers = new Set<string>();
+    for (const q of m.questions) {
+      if (numbers.has(q.originalQuestionNumber)) errors.push(`Duplicate question number ${q.originalQuestionNumber}`); numbers.add(q.originalQuestionNumber);
+      if (q.options.length !== 4 || new Set(q.options.map((x) => x.key)).size !== 4 || new Set(q.options.map((x) => x.originalOrder)).size !== 4 || q.options.some((x) => x.originalOrder < 1 || x.originalOrder > 4)) errors.push(`Question ${q.originalQuestionNumber} must have four uniquely ordered A-D options`);
+      if (q.questionPaperPage > questionPages || q.answerKeyPage !== null && q.answerKeyPage > (m.sourceDocuments.answerKeyUsesQuestionPaper ? questionPages : answerPages ?? 0)) errors.push(`Question ${q.originalQuestionNumber} references a page outside its source document`);
+      if (q.state === "ACTIVE" && !q.correctAnswer) errors.push(`Active question ${q.originalQuestionNumber} requires the supplied official answer`);
+      if (q.state !== "ACTIVE" && q.correctAnswer) errors.push(`Deleted or unresolved question ${q.originalQuestionNumber} cannot have a correct answer`);
+      if (q.state === "ACTIVE" && !q.questionText.en && !q.questionText.ml) errors.push(`Active question ${q.originalQuestionNumber} requires text`);
+    }
+    return errors;
+  }
+  private async findDuplicateNumbers(m: ImportManifestV1) {
+    const nums = [...new Set(m.questions.map((q) => q.originalQuestionNumber))];
+    const exam = await this.prisma.exam.findFirst({ where: { code: m.exam.examCode, category: { code: m.exam.categoryCode } }, select: { id: true } });
+    const subject = exam && await this.prisma.subject.findFirst({ where: { examId: exam.id, code: m.exam.subjectCode }, select: { id: true } });
+    const paper = subject && await this.prisma.examinationPaper.findFirst({ where: { subjectId: subject.id, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode }, select: { id: true } });
+    return paper ? this.prisma.question.findMany({ where: { paperId: paper.id, originalQuestionNumber: { in: nums } }, select: { originalQuestionNumber: true } }).then((rows) => rows.map((r) => r.originalQuestionNumber)) : [];
+  }
+  private async similarSuggestions(m: ImportManifestV1) {
+    const terms = new Set(m.questions.flatMap((q) => (q.questionText.en ?? q.questionText.ml ?? "").toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 3)));
+    if (!terms.size) return [];
+    const candidates = await this.prisma.questionVersion.findMany({ where: { lifecycle: { in: [QuestionLifecycle.DRAFT, QuestionLifecycle.VALIDATED, QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.APPROVED, QuestionLifecycle.PUBLISHED] } }, select: { questionId: true, questionText: true, questionTextMl: true, question: { select: { originalQuestionNumber: true, paper: { select: { subjectId: true } } } } }, take: 500 });
+    return candidates.flatMap((c) => { const text = c.questionText ?? c.questionTextMl ?? ""; const tokens = text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 3); const common = tokens.filter((x) => terms.has(x)).length; return common >= 3 ? [{ questionId: c.questionId, originalQuestionNumber: c.question.originalQuestionNumber, score: Number((common / Math.max(terms.size, tokens.length)).toFixed(2)) }] : []; }).sort((a, b) => b.score - a.score).slice(0, 20);
+  }
+  private async resolvePaper(m: ImportManifestV1) {
+    const exam = await this.prisma.exam.findFirst({ where: { archivedAt: null, code: m.exam.examCode, category: { code: m.exam.categoryCode, archivedAt: null } } });
+    if (!exam) throw new BadRequestException("Exam category or exam does not exist or is archived");
+    const subject = await this.prisma.subject.findFirst({ where: { archivedAt: null, examId: exam.id, code: m.exam.subjectCode } });
+    if (!subject) throw new BadRequestException("Subject does not exist or is archived");
+    return { subjectId: subject.id };
+  }
+  private async validateRelationships(m: ImportManifestV1): Promise<string[]> {
+    const errors: string[] = [];
+    if (m.sourceDocuments.questionPaper.reproductionPermissionStatus === "NOT_GRANTED" || m.sourceDocuments.answerKey?.reproductionPermissionStatus === "NOT_GRANTED") errors.push("A source document marked NOT_GRANTED cannot be imported");
+    const exam = await this.prisma.exam.findFirst({ where: { archivedAt: null, code: m.exam.examCode, category: { archivedAt: null, code: m.exam.categoryCode } }, select: { id: true } });
+    const subject = exam && await this.prisma.subject.findFirst({ where: { archivedAt: null, examId: exam.id, code: m.exam.subjectCode }, select: { id: true } });
+    if (!subject) { errors.push("Exam category, exam or subject is missing or archived"); return errors; }
+    const codes = [...new Set(m.questions.flatMap((question) => question.topics))];
+    if (codes.length) {
+      const topics = await this.prisma.topic.findMany({ where: { subjectId: subject.id, archivedAt: null, code: { in: codes } }, select: { code: true } });
+      const found = new Set(topics.map((topic) => topic.code));
+      for (const code of codes) if (!found.has(code)) errors.push(`Unknown or archived topic code: ${code}`);
+    }
+    const existingPaper = await this.prisma.examinationPaper.findFirst({ where: { subjectId: subject.id, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode }, select: { id: true, bookletCode: true } });
+    if (existingPaper) {
+      if (existingPaper.bookletCode !== m.paper.bookletCode) errors.push("Existing paper bookletCode does not match the manifest");
+      const duplicates = await this.prisma.question.findMany({ where: { paperId: existingPaper.id, originalQuestionNumber: { in: m.questions.map((question) => question.originalQuestionNumber) } }, select: { originalQuestionNumber: true } });
+      for (const duplicate of duplicates) errors.push(`Question ${duplicate.originalQuestionNumber} already exists on this paper`);
+    }
+    const refs = [...new Set(m.questions.flatMap((question) => question.assetReferences.map((asset) => asset.sourceDocumentId)))];
+    if (refs.length) {
+      const docs = await this.prisma.sourceDocument.findMany({ where: { id: { in: refs } }, select: { id: true, pageCount: true } });
+      const byId = new Map(docs.map((doc) => [doc.id, doc]));
+      for (const question of m.questions) for (const asset of question.assetReferences) {
+        const doc = byId.get(asset.sourceDocumentId);
+        if (!doc || !doc.pageCount || asset.page > doc.pageCount) errors.push(`Question ${question.originalQuestionNumber} has an invalid asset document or page`);
+      }
+    }
+    return errors;
+  }
+
+  private async importQuestions(m: ImportManifestV1, subjectId: string, actorId: string, batchId: string, sourceDocumentId: string, answerDocumentId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const paper = await tx.examinationPaper.upsert({ where: { subjectId_paperYear_session_paperCode: { subjectId, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode } }, create: { subjectId, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode, bookletCode: m.paper.bookletCode, examDate: m.exam.examDate ? new Date(`${m.exam.examDate}T00:00:00.000Z`) : null, sourceDocumentId, answerKeyDocumentId: m.sourceDocuments.answerKeyUsesQuestionPaper ? sourceDocumentId : answerDocumentId, officialAnswerKeyRef: m.paper.answerKeyReference, scoringPolicyReference: m.paper.scoringPolicyReference, createdById: actorId }, update: {} });
+      const codes = [...new Set([m.paper.bookletCode, ...(m.paper.additionalBookletCodes ?? [])])];
+      const booklets = await Promise.all(codes.map((code) => tx.paperBooklet.upsert({ where: { paperId_code: { paperId: paper.id, code } }, create: { paperId: paper.id, code }, update: {} })));
+      for (const q of m.questions) {
+        const question = await tx.question.create({ data: { paperId: paper.id, originalQuestionNumber: q.originalQuestionNumber, lifecycle: QuestionLifecycle.DRAFT, sourceDisposition: QuestionSourceDisposition[q.state], importBatchId: batchId, createdById: actorId } });
+        const version = await tx.questionVersion.create({ data: { questionId: question.id, version: 1, lifecycle: QuestionLifecycle.DRAFT, questionText: q.questionText.en, questionTextMl: q.questionText.ml, explanation: q.explanation?.en, explanationMl: q.explanation?.ml, correctOptionKey: q.correctAnswer, unresolvedReason: q.unresolvedReason, sourceDocumentId, sourcePage: q.questionPaperPage, officialAnswerKeyPage: q.answerKeyPage, officialAnswerKeyRef: m.paper.answerKeyReference, officialAnswerMetadata: { source: "official_import" }, ruleReferences: q.ruleReferences as never, assets: q.assetReferences as never, options: { create: q.options.map((option) => ({ optionKey: option.key, originalOrder: option.originalOrder, optionText: option.text.en, optionTextMl: option.text.ml })) } } });
+        const topicCodes = [...new Set(q.topics)];
+        if (topicCodes.length) {
+          const topicRows = await tx.topic.findMany({ where: { subjectId, code: { in: topicCodes }, archivedAt: null }, select: { id: true, code: true } });
+          if (topicRows.length !== topicCodes.length) throw new BadRequestException(`Question ${q.originalQuestionNumber} references an unavailable topic`);
+          await tx.questionTopic.createMany({ data: topicRows.map((topic) => ({ questionId: question.id, topicId: topic.id })) });
+        }
+        await Promise.all(booklets.map((booklet) => tx.bookletQuestionMapping.create({ data: { paperBookletId: booklet.id, questionVersionId: version.id, originalQuestionNumber: q.originalQuestionNumber, optionOrder: [...q.options].sort((a, b) => a.originalOrder - b.originalOrder).map((x) => x.key), officialCorrectOptionKey: q.correctAnswer, answerKeyPage: q.answerKeyPage } })));
+      }
+      await tx.importBatch.update({ where: { id: batchId }, data: { status: ImportBatchStatus.IMPORTED, paperId: paper.id } });
+      await tx.adminAuditLog.create({ data: { actorUserId: actorId, targetType: "question_import", targetRecordId: batchId, action: "question_bank.import.completed" } });
+      return { paperId: paper.id };
+    });
+  }
+}
+function maxQuestions() { const value = Number(process.env.IMPORT_MAX_QUESTIONS ?? 500); if (!Number.isInteger(value) || value < 1 || value > 5000) throw new BadRequestException("IMPORT_MAX_QUESTIONS is invalid"); return value; }
+function cleanProvenance(input: ImportManifestV1["sourceDocuments"]["questionPaper"]) { return { ...input, permissionEvidenceRef: input.permissionEvidenceRef ?? undefined }; }

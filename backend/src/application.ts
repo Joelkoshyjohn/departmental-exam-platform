@@ -23,7 +23,7 @@ export async function createApplication() {
     origin: configuredWebOrigin(),
     credentials: true,
     methods: ["GET", "POST", "PATCH", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "X-CSRF-Token"],
+    allowedHeaders: ["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
   });
   return app;
 }

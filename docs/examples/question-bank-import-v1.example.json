@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "exam": {
+    "categoryCode": "KSR_HIGHER",
+    "examCode": "SYNTHETIC-KSR-HIGHER",
+    "subjectCode": "GENERAL",
+    "year": 2025,
+    "session": "Main",
+    "examDate": null
+  },
+  "paper": {
+    "paperCode": "SYNTHETIC-PAPER-1",
+    "bookletCode": "A",
+    "additionalBookletCodes": ["B"],
+    "questionCount": 1,
+    "scoringPolicyReference": null,
+    "answerKeyReference": "Synthetic example only"
+  },
+  "sourceDocuments": {
+    "questionPaper": {
+      "provenance": "Synthetic fixture created for API documentation",
+      "sourceOwner": "Departmental Exam Platform test team",
+      "reproductionPermissionStatus": "CONFIRMED",
+      "permissionEvidenceRef": "synthetic-fixture"
+    },
+    "answerKeyUsesQuestionPaper": true
+  },
+  "questions": [
+    {
+      "originalQuestionNumber": "1",
+      "state": "ACTIVE",
+      "questionText": { "en": "Which word means a written rule?", "ml": "എഴുതിയ നിയമം എന്നർത്ഥമുള്ള വാക്ക് ഏത്?" },
+      "options": [
+        { "key": "A", "originalOrder": 1, "text": { "en": "Rule", "ml": "നിയമം" } },
+        { "key": "B", "originalOrder": 2, "text": { "en": "River", "ml": "നദി" } },
+        { "key": "C", "originalOrder": 3, "text": { "en": "Cloud", "ml": "മേഘം" } },
+        { "key": "D", "originalOrder": 4, "text": { "en": "Stone", "ml": "കല്ല്" } }
+      ],
+      "correctAnswer": "A",
+      "explanation": { "en": "Synthetic fixture; not an official question.", "ml": "സിന്തറ്റിക് മാതൃക മാത്രം." },
+      "topics": [],
+      "ruleReferences": [],
+      "questionPaperPage": 1,
+      "answerKeyPage": 1,
+      "assetReferences": []
+    }
+  ]
+}

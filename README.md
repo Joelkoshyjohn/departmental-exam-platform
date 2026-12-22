@@ -58,7 +58,7 @@ npm run admin:promote
 
 The command uses `DATABASE_URL`, asks for the verified account email, requires an exact typed confirmation, grants only `ADMIN`, and records a `SERVER_OPERATOR` audit event. It does not accept or create credentials and cannot be used through a public API.
 
-Administrator MFA is not implemented yet. To prevent public production access before it is, verified admin sign-in and all admin endpoints return `503` in production. Development can exercise the protected profile route. Before removing this gate, implement MFA enrollment and verification (TOTP or WebAuthn), recovery codes, rate limits, a verified MFA state bound to the session, and integration tests for enrollment, challenge, recovery, and revocation. Then make MFA enforcement mandatory in production.
+Administrator authentication requires TOTP MFA. Password verification creates a short-lived challenge; only successful TOTP or one-time recovery-code verification creates an MFA-verified session. Admin routes fail closed without MFA configuration or a verified session. MFA secrets are encrypted using `ADMIN_MFA_ENCRYPTION_KEY`; recovery-code hashes are stored in PostgreSQL. See the MFA operations section below for provisioning and recovery details.
 
 The frontend routes login responses using the server-returned role. Admin and super-admin sessions enter `/admin`; customer sessions return to the platform. The responsive admin shell validates `/auth/me` and `/admin/profile` before displaying its children. Dashboard, customers, question bank, exams, subscriptions, analytics, and settings navigation are present; unimplemented sections explicitly state that no data or metrics are available.
 
@@ -97,20 +97,20 @@ The app provides TOTP-based login and enrollment, not an automated account recov
 
 The private administrative CMS backend provides configurable seeded categories (KSR Higher, KSR Lower, KFC, KTC, MOP and Accounts & Audit), exams, subjects, topics, examination papers, paper-specific scoring policies and manual draft questions. It stores source-document metadata, answer-key references, original question numbers, Unicode text, four ordered options, booklet-specific option mappings, and lifecycle/version foundations. Published question versions and their options/mappings are protected by PostgreSQL immutability triggers. Records use archival; no permanent deletion API exists.
 
-The Stage 1 API is restricted to the current ADMIN and SUPER_ADMIN roles and requires a verified MFA session and CSRF validation for writes. EDITOR/REVIEWER access is unchanged pending the SRS permission matrix. Drafts and answer keys have no public endpoint. Publishing, review workflows, OCR, import, and full CMS screens are out of scope. See [Question Bank CMS API and Postman examples](docs/question-bank-api.md). Apply the additive schema with `cd backend && npm run db:migrate:deploy`.
+The API is restricted to ADMIN and SUPER_ADMIN roles and requires a verified MFA session and CSRF validation for writes. EDITOR/REVIEWER access is unchanged pending the SRS permission matrix. Drafts and answer keys have no public endpoint. Review workflows and full CMS screens are out of scope. See [Question Bank CMS API and Postman examples](docs/question-bank-api.md). Apply additive schemas with `cd backend && npm run db:migrate:deploy`.
+
+## Question Bank secure import Stage 2
+
+The backend accepts ClamAV-scanned PDF and strict version-1 UTF-8 JSON uploads, supports combined or separate answer-key PDFs, validates and previews imports, records file hashes and provenance, and creates question versions in `DRAFT` only. It includes private storage, authorized audited source retrieval, idempotent batch creation, safe failed-batch retry/cancellation, page and topic validation, and advisory similar-question suggestions. It has no OCR, AI extraction, automatic publishing, or public answer routes. Set `DOCUMENT_STORAGE_DIR` to persistent private storage and configure `DOCUMENT_SCANNER_HOST`/`DOCUMENT_SCANNER_PORT`; Docker Compose provides a loopback ClamAV service at port 3310. Scanning fails closed if unavailable. See [the v1 schema](docs/schemas/question-bank-import-v1.schema.json), [synthetic bilingual example](docs/examples/question-bank-import-v1.example.json), and [API/Postman documentation](docs/question-bank-api.md). Apply `20261223010000_question_bank_import_stage2` with `cd backend && npm run db:migrate:deploy`.
 
 ## Verification
 
 From `backend/`:
 
 - `npm test` runs registration, login, email verification, password reset, TOTP validity/expiry/replay-window and admin guard unit tests.
-- `npm run test:integration` runs PostgreSQL-backed auth tests. It requires migrations to be applied and PostgreSQL reachable through the configured connection.
-- `npm run build` generates Prisma Client and compiles NestJS. Apply the MFA schema with `npm run db:migrate:deploy`.
-- `npm audit --omit=dev` checks production dependencies.
-
-## Verification
-
-From `backend/`:
+- `npm run test:integration` runs PostgreSQL-backed auth, Question Bank and secure import tests. It requires migrations to be applied, PostgreSQL reachable through the configured connection, and uses a local protocol-compatible scanner fixture.
+- `npm run build` generates Prisma Client and compiles NestJS. Apply pending schema changes with `npm run db:migrate:deploy`.
+- `npm audit` checks backend dependencies; ClamAV signature scanning fails closed when the service is unavailable.
 
 ## Frontend
 
