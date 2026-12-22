@@ -37,7 +37,7 @@ Session records store only SHA-256 hashes of random session and CSRF tokens. Ses
 
 Email verification is required for login, including in production. Registration stores a random single-use token as a SHA-256 hash and sends a link to `FRONTEND_URL/verify-email`; tokens expire after `EMAIL_VERIFICATION_TTL_HOURS` (default 24, maximum 168). The API accepts `POST /auth/verify-email` with `{ "token" }` and `POST /auth/resend-verification` with `{ "email" }`. Verification is limited to five requests per IP per 15 minutes; resend is limited to three per IP per 15 minutes and always returns the same generic `202` response. Resending invalidates previous links. A failed SMTP delivery does not remove the user or token; request a new link after the mail service is available. `AUTH_ALLOW_UNVERIFIED_LOGIN=true` remains a local development-only bypass and is ignored in production.
 
-Development email is captured by Mailpit. `npm run db:up` starts PostgreSQL and Mailpit; open `http://localhost:8025` to inspect messages. The SMTP service uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `SMTP_FROM`. Defaults target local Mailpit on port 1025. Configure these variables for the chosen production SMTP provider, and set `FRONTEND_URL` to the trusted HTTPS frontend URL. SMTP errors are not logged because provider errors can include message details or credentials.
+Development email is captured by Mailpit. `npm run db:up` starts PostgreSQL and Mailpit; open `http://localhost:8025` to inspect messages. The SMTP service uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `SMTP_FROM`. Defaults target local Mailpit on port 1025. Configure these variables for the chosen production SMTP provider, and set `FRONTEND_URL` to the trusted HTTPS frontend URL. The frontend verification page calls the backend after the user clicks Verify; set `AUTH_API_URL` when building the frontend for production (it defaults to `http://localhost:4000` locally). SMTP errors are not logged because provider errors can include message details or credentials.
 
 The reusable `@Roles(...)` metadata and `RolesGuard` enforce database-backed roles on protected routes. `/auth/me` permits every defined role; the current API has no administrative route.
 
@@ -54,7 +54,7 @@ Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settin
 ## Postman email verification flow
 
 1. Start the development services with `npm run db:up`, then register with `POST http://localhost:4000/auth/register`, `Origin: http://localhost:3000`, and `{ "name", "email", "password" }`.
-2. Open Mailpit at `http://localhost:8025`, find the message for the registered address, and open its verification link. The frontend URL is configured by `FRONTEND_URL`; for direct API testing, copy the token from the link.
+2. Open Mailpit at `http://localhost:8025`, find the message for the registered address, and open its verification link. Click **Verify email** on the frontend page; link scanners do not consume the token automatically.
 3. Alternatively call `POST http://localhost:4000/auth/verify-email` with the same Origin, `Content-Type: application/json`, and `{ "token": "..." }`. A valid token succeeds once; replayed and expired links are rejected.
 4. To replace a link, call `POST http://localhost:4000/auth/resend-verification` with the same Origin and `{ "email": "..." }`. Expect the generic `202` response for existing and unknown addresses; inspect Mailpit for the new message. The previous link is invalidated.
 
