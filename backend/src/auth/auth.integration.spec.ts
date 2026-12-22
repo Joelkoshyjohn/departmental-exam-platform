@@ -542,6 +542,53 @@ test("administrator MFA challenges verify TOTP once and consume recovery codes o
   }
 });
 
+test("administrator enrollment stores encrypted TOTP and hash-only recovery codes", async () => {
+  const previousKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
+  process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  const app = await createApplication();
+  let userId: string | undefined;
+  try {
+    await app.listen(0, "127.0.0.1");
+    const prisma = app.get(PrismaService);
+    const email = `enroll-${randomUUID()}@example.test`;
+    const password = "administrator enrollment password";
+    const user = await prisma.user.create({ data: { name: "Enrollment Integration", email, passwordHash: await argon2.hash(password), role: Role.ADMIN, emailVerifiedAt: new Date(), mfaEnrollmentAuthorizedAt: new Date() }, select: { id: true } });
+    userId = user.id;
+    const post = (path: string, body: unknown) => fetch(`${baseUrlFor(app)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() }, body: JSON.stringify(body) });
+    const login = await post("/auth/login", { email, password });
+    assert.equal(login.status, 200);
+    const challenge = await login.json() as { purpose: string; challengeToken: string };
+    assert.equal(challenge.purpose, "ENROLLMENT");
+    const started = await post("/auth/admin/mfa/enrollment/start", { challengeToken: challenge.challengeToken });
+    assert.equal(started.status, 200);
+    const setup = await started.json() as { secret: string; otpauthUri: string };
+    assert.ok(setup.otpauthUri.startsWith("otpauth://totp/"));
+    const storedChallenge = await prisma.adminMfaChallenge.findUnique({ where: { tokenHash: hashSecret(challenge.challengeToken) } });
+    assert.notEqual(storedChallenge?.pendingSecretEncrypted, setup.secret);
+    const code = await generate({ secret: setup.secret });
+    const invalidCode = code === "000000" ? "000001" : "000000";
+    const invalid = await post("/auth/admin/mfa/enrollment/confirm", { challengeToken: challenge.challengeToken, code: invalidCode });
+    assert.equal(invalid.status, 400);
+    const confirmed = await post("/auth/admin/mfa/enrollment/confirm", { challengeToken: challenge.challengeToken, code });
+    assert.equal(confirmed.status, 200);
+    const result = await confirmed.json() as { recoveryCodes: string[] };
+    assert.equal(result.recoveryCodes.length, 10);
+    const saved = await prisma.user.findUnique({ where: { id: user.id }, select: { mfaSecretEncrypted: true, mfaEnabledAt: true } });
+    assert.ok(saved?.mfaEnabledAt);
+    assert.ok(saved?.mfaSecretEncrypted);
+    assert.notEqual(saved?.mfaSecretEncrypted, setup.secret);
+    const hashes = await prisma.adminMfaRecoveryCode.findMany({ where: { userId: user.id }, select: { codeHash: true } });
+    assert.equal(hashes.length, 10);
+    assert.equal(hashes.some(({ codeHash }) => result.recoveryCodes.includes(codeHash)), false);
+    assert.ok(confirmed.headers.getSetCookie().some((value) => value.startsWith(`${sessionCookieName()}=`)));
+  } finally {
+    if (userId) await app.get(PrismaService).user.delete({ where: { id: userId } });
+    await app.close();
+    if (previousKey === undefined) delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+    else process.env.ADMIN_MFA_ENCRYPTION_KEY = previousKey;
+  }
+});
+
 test("administrator MFA fails closed for unauthorized enrollment and expired challenges", async () => {
   const previousKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
   process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
