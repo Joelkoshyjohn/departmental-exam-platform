@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, Optional, UnauthorizedException } from "@nestjs/common";
 import * as argon2 from "argon2";
 import { createHash, randomBytes } from "node:crypto";
 import { Role } from "../generated/prisma/client";
@@ -11,6 +11,7 @@ import { ResendVerificationDto } from "./resend-verification.dto";
 import { VerifyEmailDto } from "./verify-email.dto";
 import { ForgotPasswordDto } from "./forgot-password.dto";
 import { ResetPasswordDto } from "./reset-password.dto";
+import { AdminMfaService } from "./admin-mfa.service";
 
 export const REGISTRATION_RESPONSE = {
   message: "Registration request received.",
@@ -41,6 +42,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    @Optional() private readonly adminMfa?: AdminMfaService,
   ) {}
 
   async register(input: RegisterDto) {
@@ -185,7 +187,7 @@ export class AuthService {
     return { message: "Password has been reset. Please log in." };
   }
 
-  async login(input: LoginDto): Promise<LoginResult> {
+  async login(input: LoginDto): Promise<LoginResult | { mfaRequired: true; purpose: string; challengeToken: string; expiresAt: Date }> {
     const email = input.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
       where: { email },
@@ -196,6 +198,9 @@ export class AuthService {
         passwordHash: true,
         role: true,
         emailVerifiedAt: true,
+        mfaEnabledAt: true,
+        mfaSecretEncrypted: true,
+        mfaEnrollmentAuthorizedAt: true,
       },
     });
 
@@ -214,13 +219,9 @@ export class AuthService {
     if (!user.emailVerifiedAt && !allowUnverifiedLogin) {
       throw new ForbiddenException("Email verification required");
     }
-    if (
-      process.env.NODE_ENV === "production" &&
-      (user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN)
-    ) {
-      throw new ServiceUnavailableException(
-        "Administrator sign-in is disabled until MFA is implemented and enforced",
-      );
+    if (user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN) {
+      if (!this.adminMfa) throw new UnauthorizedException("Administrator MFA is unavailable");
+      return this.adminMfa.beginLogin(user);
     }
 
     const sessionToken = randomBytes(32).toString("base64url");

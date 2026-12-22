@@ -26,6 +26,7 @@ export class SessionGuard implements CanActivate {
         csrfTokenHash: true,
         expiresAt: true,
         revokedAt: true,
+        mfaVerifiedAt: true,
         user: {
           select: {
             id: true,
@@ -45,6 +46,7 @@ export class SessionGuard implements CanActivate {
     request.auth = {
       sessionId: session.id,
       csrfTokenHash: session.csrfTokenHash,
+      mfaVerifiedAt: session.mfaVerifiedAt,
       user: session.user,
     };
     return true;

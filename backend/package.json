@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "ts-node src/main.ts",
     "build": "prisma generate && tsc -p tsconfig.build.json",
-    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js dist/auth/auth.password-reset.spec.js dist/admin/admin.mfa.spec.js",
+    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js dist/auth/auth.password-reset.spec.js dist/auth/totp.spec.js dist/admin/admin.mfa.spec.js",
     "test:integration": "npm run build && node --test dist/auth/auth.integration.spec.js",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
@@ -14,6 +14,7 @@
     "db:migrate:status": "prisma migrate status",
     "db:generate": "prisma generate",
     "admin:promote": "ts-node src/admin/promote-admin.ts",
+    "admin:mfa-reset": "ts-node src/admin/reset-admin-mfa.ts",
     "start": "node dist/main.js"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "class-validator": "^0.15.1",
     "dotenv": "^18.0.10",
     "nodemailer": "^10.6.11",
+    "otplib": "^13.6.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"

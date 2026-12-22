@@ -34,8 +34,13 @@ export default function LoginForm({ apiUrl }: { apiUrl: string }) {
         );
         return;
       }
-      const body = (await response.json()) as { user?: { role?: string } };
-      router.replace(body.user?.role === "ADMIN" || body.user?.role === "SUPER_ADMIN" ? "/admin" : "/");
+      const body = (await response.json()) as { user?: { role?: string }; mfaRequired?: boolean; purpose?: string; challengeToken?: string };
+      if (body.mfaRequired && body.challengeToken) {
+        const route = body.purpose === "ENROLLMENT" ? "/admin/mfa/enroll" : "/admin/mfa/verify";
+        router.replace(`${route}?challenge=${encodeURIComponent(body.challengeToken)}`);
+      } else {
+        router.replace(body.user?.role === "ADMIN" || body.user?.role === "SUPER_ADMIN" ? "/admin" : "/");
+      }
     } catch {
       setError("We couldn’t sign you in. Please try again shortly.");
     } finally {

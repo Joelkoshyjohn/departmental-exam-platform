@@ -22,6 +22,11 @@ enum AdminAuditActorType {
   SERVER_OPERATOR
 }
 
+enum AdminMfaChallengePurpose {
+  LOGIN
+  ENROLLMENT
+}
+
 model User {
   id                  String               @id @default(uuid()) @db.Uuid
   name                String
@@ -36,6 +41,12 @@ model User {
   verificationTokens  VerificationToken[]
   passwordResetTokens PasswordResetToken[]
   adminAuditEvents    AdminAuditLog[]      @relation("AdminAuditActor")
+  adminMfaChallenges  AdminMfaChallenge[]
+  adminMfaRecoveryCodes AdminMfaRecoveryCode[]
+  mfaSecretEncrypted  String?              @db.Text
+  mfaEnabledAt        DateTime?
+  mfaLastUsedStep     BigInt?
+  mfaEnrollmentAuthorizedAt DateTime?
 }
 
 model Session {
@@ -46,6 +57,7 @@ model Session {
   expiresAt     DateTime
   revokedAt     DateTime?
   createdAt     DateTime  @default(now())
+  mfaVerifiedAt DateTime?
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
@@ -95,4 +107,30 @@ model AdminAuditLog {
 
   @@index([actorUserId, createdAt])
   @@index([targetUserId, createdAt])
+}
+
+model AdminMfaChallenge {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  tokenHash             String                   @unique @db.Char(64)
+  userId                String                   @db.Uuid
+  purpose               AdminMfaChallengePurpose
+  expiresAt             DateTime
+  attempts              Int                      @default(0)
+  consumedAt            DateTime?
+  pendingSecretEncrypted String?                  @db.Text
+  createdAt             DateTime                 @default(now())
+  user                  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, purpose])
+  @@index([expiresAt])
+}
+
+model AdminMfaRecoveryCode {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  codeHash  String   @unique @db.Char(64)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

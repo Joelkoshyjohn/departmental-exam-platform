@@ -31,10 +31,12 @@ import { VerifyEmailDto } from "./verify-email.dto";
 import { ResendVerificationDto } from "./resend-verification.dto";
 import { ForgotPasswordDto } from "./forgot-password.dto";
 import { ResetPasswordDto } from "./reset-password.dto";
+import { AdminMfaService } from "./admin-mfa.service";
+import { AdminMfaChallengeDto, AdminMfaCodeDto, AdminMfaRecoveryDto } from "./admin-mfa.dto";
 
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService, private readonly adminMfa: AdminMfaService) {}
 
   @Post("register")
   @HttpCode(HttpStatus.ACCEPTED)
@@ -85,6 +87,10 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const result = await this.authService.login(body);
+    if ("mfaRequired" in result) {
+      response.setHeader("Cache-Control", "no-store");
+      return result;
+    }
     const maxAge = Math.max(0, result.expiresAt.getTime() - Date.now());
     response.setHeader("Cache-Control", "no-store");
     response.cookie(sessionCookieName(), result.sessionToken, {
@@ -97,6 +103,55 @@ export class AuthController {
       maxAge,
     });
     return { user: result.user };
+  }
+
+  @Post("admin/mfa/enrollment/start")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  @Header("Cache-Control", "no-store")
+  startAdminMfa(@Body() body: AdminMfaChallengeDto) { return this.adminMfa.startEnrollment(body.challengeToken); }
+
+  @Post("admin/mfa/enrollment/confirm")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  @Header("Cache-Control", "no-store")
+  async confirmAdminMfa(@Body() body: AdminMfaCodeDto, @Res({ passthrough: true }) response: Response) {
+    const result = await this.adminMfa.confirmEnrollment(body.challengeToken, body.code);
+    this.setMfaCookies(response, result);
+    const { sessionToken: _s, csrfToken: _c, expiresAt: _e, ...publicResult } = result;
+    return publicResult;
+  }
+
+  @Post("admin/mfa/verify")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  @Header("Cache-Control", "no-store")
+  async verifyAdminMfa(@Body() body: AdminMfaCodeDto, @Res({ passthrough: true }) response: Response) {
+    const result = await this.adminMfa.verifyLogin(body.challengeToken, body.code);
+    this.setMfaCookies(response, result);
+    const { sessionToken: _s, csrfToken: _c, expiresAt: _e, ...publicResult } = result;
+    return publicResult;
+  }
+
+  @Post("admin/mfa/recover")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  @Header("Cache-Control", "no-store")
+  async recoverAdminMfa(@Body() body: AdminMfaRecoveryDto, @Res({ passthrough: true }) response: Response) {
+    const result = await this.adminMfa.recover(body.challengeToken, body.recoveryCode);
+    this.setMfaCookies(response, result);
+    const { sessionToken: _s, csrfToken: _c, expiresAt: _e, ...publicResult } = result;
+    return publicResult;
+  }
+
+  private setMfaCookies(response: Response, result: { sessionToken: string; csrfToken: string; expiresAt: Date }) {
+    const maxAge = Math.max(0, result.expiresAt.getTime() - Date.now());
+    response.cookie(sessionCookieName(), result.sessionToken, { ...authCookieOptions(), maxAge });
+    response.cookie(csrfCookieName(), result.csrfToken, { ...authCookieOptions(), httpOnly: false, maxAge });
   }
 
   @Get("me")

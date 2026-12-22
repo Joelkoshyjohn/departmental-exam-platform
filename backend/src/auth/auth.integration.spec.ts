@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createCipheriv, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import * as argon2 from "argon2";
 import { Role } from "../generated/prisma/client";
@@ -14,6 +14,7 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { createHash, randomBytes } from "node:crypto";
 import { plainToInstance } from "class-transformer";
+import { generate } from "otplib";
 
 test("database-backed login, current-user, and revocable logout flow", async () => {
   const previousSmtpPort = process.env.SMTP_PORT;
@@ -408,7 +409,9 @@ test("database-backed password reset is generic, single-use, and revokes existin
 
 test("admin profile enforces sessions, verified status, and server-side roles", async () => {
   const previousNodeEnv = process.env.NODE_ENV;
+  const previousMfaKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
   process.env.NODE_ENV = "development";
+  process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   const app = await createApplication();
   const users: string[] = [];
   try {
@@ -433,6 +436,7 @@ test("admin profile enforces sessions, verified status, and server-side roles", 
           csrfTokenHash: hashSecret(randomBytes(32).toString("base64url")),
           userId: user.id,
           expiresAt,
+          mfaVerifiedAt: role === Role.ADMIN && verified && expiresAt > new Date() ? new Date() : null,
         },
       });
       return { user, cookie: `${sessionCookieName()}=${token}` };
@@ -481,5 +485,100 @@ test("admin profile enforces sessions, verified status, and server-side roles", 
     await app.close();
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
+    if (previousMfaKey === undefined) delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+    else process.env.ADMIN_MFA_ENCRYPTION_KEY = previousMfaKey;
+  }
+});
+
+test("administrator MFA challenges verify TOTP once and consume recovery codes once", async () => {
+  const previousKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
+  process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  const app = await createApplication();
+  let userId: string | undefined;
+  try {
+    await app.listen(0, "127.0.0.1");
+    const prisma = app.get(PrismaService);
+    const key = Buffer.from(process.env.ADMIN_MFA_ENCRYPTION_KEY!, "base64");
+    const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+    const encryptedSecret = `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${encrypted.toString("base64url")}`;
+    const email = `mfa-${randomUUID()}@example.test`;
+    const password = "MFA integration password 123";
+    const user = await prisma.user.create({ data: { name: "MFA Integration", email, passwordHash: await argon2.hash(password), role: Role.ADMIN, emailVerifiedAt: new Date(), mfaSecretEncrypted: encryptedSecret, mfaEnabledAt: new Date() }, select: { id: true } });
+    userId = user.id;
+    const rawRecoveryCode = randomBytes(12).toString("hex").toUpperCase();
+    await prisma.adminMfaRecoveryCode.create({ data: { userId, codeHash: hashSecret(rawRecoveryCode) } });
+    const post = (path: string, body: unknown) => fetch(`${baseUrlFor(app)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() }, body: JSON.stringify(body) });
+    const login = await post("/auth/login", { email, password });
+    const challenge = await login.json() as { purpose: string; challengeToken: string };
+    assert.equal(login.status, 200);
+    assert.equal(challenge.purpose, "LOGIN");
+    assert.equal(login.headers.getSetCookie().length, 0);
+    const code = await generate({ secret });
+    const verified = await post("/auth/admin/mfa/verify", { challengeToken: challenge.challengeToken, code });
+    assert.equal(verified.status, 200);
+    assert.ok(verified.headers.getSetCookie().some((value) => value.startsWith(`${sessionCookieName()}=`)));
+    const nextLogin = await post("/auth/login", { email, password });
+    const nextChallenge = await nextLogin.json() as { challengeToken: string };
+    const replay = await post("/auth/admin/mfa/verify", { challengeToken: nextChallenge.challengeToken, code });
+    assert.equal(replay.status, 400);
+
+    const recoveryLogin = await post("/auth/login", { email, password });
+    const recoveryChallenge = await recoveryLogin.json() as { challengeToken: string };
+    const recovery = await post("/auth/admin/mfa/recover", { challengeToken: recoveryChallenge.challengeToken, recoveryCode: rawRecoveryCode });
+    assert.equal(recovery.status, 200);
+    assert.equal(await prisma.adminMfaRecoveryCode.count({ where: { userId } }), 0);
+    const reuseLogin = await post("/auth/login", { email, password });
+    const reuseChallenge = await reuseLogin.json() as { challengeToken: string };
+    const reuse = await post("/auth/admin/mfa/recover", { challengeToken: reuseChallenge.challengeToken, recoveryCode: rawRecoveryCode });
+    assert.equal(reuse.status, 400);
+  } finally {
+    if (userId) await app.get(PrismaService).user.delete({ where: { id: userId } });
+    await app.close();
+    if (previousKey === undefined) delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+    else process.env.ADMIN_MFA_ENCRYPTION_KEY = previousKey;
+  }
+});
+
+test("administrator MFA fails closed for unauthorized enrollment and expired challenges", async () => {
+  const previousKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
+  process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  const app = await createApplication();
+  const users: string[] = [];
+  try {
+    await app.listen(0, "127.0.0.1");
+    const prisma = app.get(PrismaService);
+    const password = "administrator integration password";
+    const unauthorized = await prisma.user.create({ data: { name: "Unauthorized MFA", email: `unauthorized-${randomUUID()}@example.test`, passwordHash: await argon2.hash(password), role: Role.ADMIN, emailVerifiedAt: new Date() }, select: { id: true, email: true } });
+    users.push(unauthorized.id);
+    const orphanChallenge = randomBytes(32).toString("base64url");
+    await prisma.adminMfaChallenge.create({ data: { userId: unauthorized.id, tokenHash: hashSecret(orphanChallenge), purpose: "ENROLLMENT", expiresAt: new Date(Date.now() + 60_000) } });
+    const origin = configuredWebOrigin();
+    const enrollment = await fetch(`${baseUrlFor(app)}/auth/admin/mfa/enrollment/start`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ challengeToken: orphanChallenge }) });
+    assert.equal(enrollment.status, 403);
+    const deniedLogin = await fetch(`${baseUrlFor(app)}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ email: unauthorized.email, password }) });
+    assert.equal(deniedLogin.status, 403);
+    assert.equal(deniedLogin.headers.getSetCookie().length, 0);
+
+    const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+    const key = Buffer.from(process.env.ADMIN_MFA_ENCRYPTION_KEY!, "base64");
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+    const encryptedSecret = `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${encrypted.toString("base64url")}`;
+    const enabled = await prisma.user.create({ data: { name: "Expired MFA", email: `expired-mfa-${randomUUID()}@example.test`, passwordHash: await argon2.hash(password), role: Role.ADMIN, emailVerifiedAt: new Date(), mfaEnabledAt: new Date(), mfaSecretEncrypted: encryptedSecret }, select: { id: true, email: true } });
+    users.push(enabled.id);
+    const login = await fetch(`${baseUrlFor(app)}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ email: enabled.email, password }) });
+    const challenge = await login.json() as { challengeToken: string };
+    await prisma.adminMfaChallenge.update({ where: { tokenHash: hashSecret(challenge.challengeToken) }, data: { expiresAt: new Date(Date.now() - 1_000) } });
+    const expired = await fetch(`${baseUrlFor(app)}/auth/admin/mfa/verify`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ challengeToken: challenge.challengeToken, code: "123456" }) });
+    assert.equal(expired.status, 400);
+  } finally {
+    if (users.length) await app.get(PrismaService).user.deleteMany({ where: { id: { in: users } } });
+    await app.close();
+    if (previousKey === undefined) delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+    else process.env.ADMIN_MFA_ENCRYPTION_KEY = previousKey;
   }
 });

@@ -1,13 +1,14 @@
-import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { AdminMfaService } from "../auth/admin-mfa.service";
+import { AuthenticatedRequest } from "../auth/auth.types";
 
 @Injectable()
 export class AdminMfaGuard implements CanActivate {
-  canActivate(_context: ExecutionContext): boolean {
-    if (process.env.NODE_ENV === "production") {
-      throw new ServiceUnavailableException(
-        "Administrator access is disabled until MFA is implemented and enforced",
-      );
-    }
+  constructor(private readonly mfa: AdminMfaService) {}
+  canActivate(context: ExecutionContext): boolean {
+    if (!this.mfa.encryptionConfigured()) throw new ServiceUnavailableException("Administrator MFA is unavailable");
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    if (!request.auth?.mfaVerifiedAt) throw new ForbiddenException("Administrator MFA verification required");
     return true;
   }
 }

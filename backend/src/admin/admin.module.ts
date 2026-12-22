@@ -7,10 +7,11 @@ import { AdminAuditService } from "./admin-audit.service";
 import { AdminController } from "./admin.controller";
 import { AdminMfaGuard } from "./admin-mfa.guard";
 import { VerifiedEmailGuard } from "./verified-email.guard";
+import { AdminMfaService } from "../auth/admin-mfa.service";
 
 @Module({
   imports: [PrismaModule],
   controllers: [AdminController],
-  providers: [AdminAuditService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
+  providers: [AdminAuditService, AdminMfaService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
 })
 export class AdminModule {}

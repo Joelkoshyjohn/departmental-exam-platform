@@ -83,20 +83,29 @@ Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settin
 2. Open Mailpit at `http://localhost:8025` and follow the reset link. The frontend asks for a new password and confirmation; the API accepts passwords from 12 through 128 characters. Direct API testing can send `POST http://localhost:4000/auth/reset-password` with the same Origin and `{ "token": "...", "password": "a new password with 12 chars" }`.
 3. Expect `200` and log in with the new password. The old password must receive `401`, all sessions issued before reset must receive `401` from `/auth/me`, and replaying the token must fail. The reset response does not set login cookies.
 
-## Admin access verification
+## Administrator MFA
 
-1. Register and verify a user, then promote it with the interactive `npm run admin:promote` server-operator command. Never send a role through the public registration API.
-2. Log in with the promoted account; the frontend routes by the role returned by the API. In development, `GET http://localhost:4000/admin/profile` with the session cookie returns the verified administrator profile and records an audit event.
-3. A request without a session returns `401`; a customer session, unverified account, or expired session is rejected (`403` for an authenticated customer or unverified profile, `401` for an expired session). In production, admin login and routes currently return `503` until MFA is implemented and enforced.
+1. Configure `ADMIN_MFA_ENCRYPTION_KEY` as a base64-encoded random 32-byte key, separately from the database and SMTP credentials. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`; store it in the local ignored `backend/.env` and in the production secret manager. Losing this key makes stored administrator MFA secrets unusable.
+2. `npm run admin:promote` is an interactive server-operator command. It sets a 24-hour enrollment authorization for the newly promoted verified account. An existing administrator can be reauthorized using `npm run admin:mfa-reset`; this revokes sessions, invalidates challenges and recovery codes, and requires enrollment at next sign-in. Both commands require a TTY and exact typed confirmation and accept no credential arguments.
+3. An administrator password sign-in returns only a five-minute, single-use MFA challenge and does not issue cookies. Newly authorized administrators are sent to `/admin/mfa/enroll`; scan the QR code in an authenticator, confirm a current six-digit TOTP, and save the one-time recovery codes. Later sign-ins use `/admin/mfa/verify`; `/admin/mfa/recover` consumes one recovery code. The dashboard opens only after a verified MFA session cookie is issued.
+4. MFA endpoints are `POST /auth/admin/mfa/enrollment/start`, `POST /auth/admin/mfa/enrollment/confirm`, `POST /auth/admin/mfa/verify` and `POST /auth/admin/mfa/recover`. Include the frontend `Origin` header. Enrollment start returns the secret only once. The database stores AES-256-GCM encrypted secrets, SHA-256 challenge hashes and SHA-256 recovery-code hashes. Challenges expire after five minutes and allow five attempts. Accepted TOTP steps cannot be reused.
+5. `GET /admin/profile` and all current admin routes require a verified, unexpired server session with `mfaVerifiedAt`. Missing MFA key/configuration fails closed. Email verification and password-reset endpoints do not create sessions and cannot skip MFA; administrators must complete the normal MFA challenge after password sign-in.
+
+The app provides TOTP-based login and enrollment, not an automated account recovery channel. A verified administrator who loses both their authenticator and all recovery codes must contact an authorized server operator for the audited reset procedure. Keep the encryption key backed up through the operator's secret-management process.
 
 ## Verification
 
 From `backend/`:
 
-- `npm test` runs registration, login, email verification, password reset, and admin MFA gate unit tests.
-- `npm run test:integration` runs PostgreSQL-backed authentication, password reset, and admin role/session tests. It requires migrations to be applied and the PostgreSQL connection (including the SSH tunnel, if used) to be reachable.
-- `npm run build` generates Prisma Client and compiles NestJS.
+- `npm test` runs registration, login, email verification, password reset, TOTP validity/expiry/replay-window and admin guard unit tests.
+- `npm run test:integration` runs PostgreSQL-backed auth tests. It requires migrations to be applied and PostgreSQL reachable through the configured connection.
+- `npm run build` generates Prisma Client and compiles NestJS. Apply the MFA schema with `npm run db:migrate:deploy`.
+- `npm audit --omit=dev` checks production dependencies.
+
+## Verification
+
+From `backend/`:
 
 ## Frontend
 
-From `frontend/`, use `npm run dev` for port 3000, `npm run build` for a production build, and `npm run start` to serve it. Set `AUTH_API_URL` before building for production. Login, forgot-password, and reset-password pages use the existing email/password API and responsive platform styling.
+From `frontend/`, use `npm run dev` for port 3000, `npm run build` for a production build, and `npm run start` to serve it. Set `AUTH_API_URL` before building for production. Login, password recovery, and administrator MFA enrollment/verification/recovery pages use the existing responsive design.

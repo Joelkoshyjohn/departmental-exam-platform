@@ -25,6 +25,7 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
   useEffect(() => {
     let active = true;
     async function verifyAccess() {
+      if (pathname.startsWith("/admin/mfa/")) return;
       try {
         const current = await fetch(`${apiUrl}/auth/me`, { credentials: "include", cache: "no-store" });
         if (current.status === 401) {
@@ -39,7 +40,7 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
         }
         const profile = await fetch(`${apiUrl}/admin/profile`, { credentials: "include", cache: "no-store" });
         if (profile.status === 503) {
-          if (active) setStatus("Administrator access is disabled until MFA is implemented and enforced.");
+          if (active) setStatus("Administrator MFA is unavailable. Contact an authorized server operator.");
           return;
         }
         if (profile.status === 401) {
@@ -59,6 +60,8 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
     void verifyAccess();
     return () => { active = false; };
   }, [apiUrl, pathname, router]);
+
+  if (pathname.startsWith("/admin/mfa/")) return <>{children}</>;
 
   if (!user) {
     return (

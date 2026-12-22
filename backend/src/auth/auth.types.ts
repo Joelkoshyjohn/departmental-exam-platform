@@ -13,6 +13,7 @@ export interface AuthenticatedRequest extends Request {
   auth?: {
     sessionId: string;
     csrfTokenHash: string;
+    mfaVerifiedAt: Date | null;
     user: AuthenticatedUser;
   };
 }

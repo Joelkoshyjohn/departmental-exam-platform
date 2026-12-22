@@ -41,7 +41,7 @@ async function main(): Promise<void> {
           emailVerifiedAt: { not: null },
           role: { notIn: [Role.ADMIN, Role.SUPER_ADMIN] },
         },
-        data: { role: Role.ADMIN },
+        data: { role: Role.ADMIN, mfaEnrollmentAuthorizedAt: new Date() },
       });
       if (updated.count !== 1) throw new Error("Account changed before promotion; no changes were made");
       await tx.adminAuditLog.create({

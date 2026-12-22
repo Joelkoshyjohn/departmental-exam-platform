@@ -63,6 +63,8 @@ test("login normalizes email and creates a hashed, expiring revocable session", 
   });
 
   const result = await auth.login(loginDto());
+  assert.equal("mfaRequired" in result, false);
+  if (!("user" in result)) throw new Error("Expected customer session");
 
   assert.equal(result.user.email, "ada@example.com");
   assert.equal(result.user.role, Role.CUSTOMER);
@@ -119,6 +121,7 @@ test("unverified users are blocked unless the development-only bypass is explici
 
     process.env.AUTH_ALLOW_UNVERIFIED_LOGIN = "true";
     const result = await service(user).login(loginDto());
+    if (!("user" in result)) throw new Error("Expected customer session");
     assert.equal(result.user.emailVerifiedAt, null);
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -128,20 +131,13 @@ test("unverified users are blocked unless the development-only bypass is explici
   }
 });
 
-test("verified administrator login is blocked in production until MFA is enforced", async () => {
-  const previousNodeEnv = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
-  try {
-    const admin: TestUser = {
-      ...verifiedUser,
-      role: Role.ADMIN,
-      passwordHash: await argon2.hash(password),
-    };
-    await assert.rejects(service(admin).login(loginDto()), ServiceUnavailableException);
-  } finally {
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
-  }
+test("verified administrator login returns a restricted MFA challenge without creating a session", async () => {
+  const admin = { ...verifiedUser, role: Role.ADMIN, passwordHash: await argon2.hash(password) };
+  const prisma = { user: { findUnique: async () => ({ ...admin, mfaEnabledAt: new Date(), mfaSecretEncrypted: "v1.test", mfaEnrollmentAuthorizedAt: null }) }, session: { create: async () => { throw new Error("administrator session must wait for MFA"); } } } as unknown as PrismaService;
+  const auth = new AuthService(prisma, {} as EmailService, { beginLogin: async () => ({ mfaRequired: true as const, purpose: "LOGIN", challengeToken: "x".repeat(43), expiresAt: new Date(Date.now() + 60_000) }) } as never);
+  const result = await auth.login(loginDto());
+  assert.equal("mfaRequired" in result, true);
+  if ("mfaRequired" in result) assert.equal(result.purpose, "LOGIN");
 });
 
 test("server-side role guard rejects users without the required role", () => {
