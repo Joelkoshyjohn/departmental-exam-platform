@@ -27,6 +27,7 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
   try {
     await app.listen(0, "127.0.0.1");
     const prisma = app.get(PrismaService);
+    await cleanupPriorSyntheticImports(prisma);
     const user = await prisma.user.create({ data: { name: "Import integration", email: `import-${randomUUID()}@example.test`, passwordHash: await argon2.hash("synthetic integration password"), role: Role.ADMIN, emailVerifiedAt: new Date() } });
     userIds.push(user.id);
     const sessionToken = randomBytes(32).toString("base64url"); const csrfToken = randomBytes(32).toString("base64url");
@@ -53,8 +54,19 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
     const retryForm = new FormData();
     retryForm.append("manifest", new Blob([JSON.stringify(manifest(exam.code))], { type: "application/json" }), "manifest.json");
     retryForm.append("questionPaper", new Blob([pdfBytes], { type: "application/pdf" }), "paper.pdf");
-    const repeated = await fetch(`${base}/imports`, { method: "POST", headers: { ...credentials, "Idempotency-Key": idempotencyKey }, body: retryForm }).then((r) => r.json()) as { id: string };
-    assert.equal(repeated.id, result.id);
+    const concurrentForm = new FormData();
+    concurrentForm.append("manifest", new Blob([JSON.stringify(manifest(exam.code))], { type: "application/json" }), "manifest.json");
+    concurrentForm.append("questionPaper", new Blob([pdfBytes], { type: "application/pdf" }), "paper.pdf");
+    const [repeated, concurrent] = await Promise.all([
+      fetch(`${base}/imports`, { method: "POST", headers: { ...credentials, "Idempotency-Key": idempotencyKey }, body: retryForm }),
+      fetch(`${base}/imports`, { method: "POST", headers: { ...credentials, "Idempotency-Key": idempotencyKey }, body: concurrentForm }),
+    ]);
+    const [repeatBody, concurrentBody] = await Promise.all([repeated.json(), concurrent.json()]) as [{ id: string }, { id: string }];
+    assert.equal(repeatBody.id, result.id);
+    assert.equal(concurrentBody.id, result.id);
+    assert.equal(await prisma.question.count({ where: { importBatchId: result.id } }), 1);
+    const retryResponse = await fetch(`${base}/imports/${result.id}/retry`, { method: "POST", headers: credentials });
+    assert.equal(retryResponse.status, 201);
     const question = await prisma.question.findFirstOrThrow({ where: { importBatchId: result.id }, include: { versions: { include: { options: true } } } });
     assert.equal(question.lifecycle, "DRAFT");
     assert.equal(question.versions[0].questionTextMl, "എഴുതിയ നിയമം എന്നർത്ഥമുള്ള വാക്ക് ഏത്?");
@@ -90,22 +102,52 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
     assert.deepEqual(v2Version.options.map((option) => option.optionKey), v2.questions[0].option_order);
     assert.deepEqual(v2Version.bookletMappings.map((mapping) => mapping.optionOrder), v2.questions[0].booklet_mappings.map((mapping: any) => mapping.option_order));
     assert.equal((v2Version.ruleEvidence as any[])[0].effectiveDate, v2.questions[0].rule_references[0].effective_date);
+
+    const invalidManifest = manifest(exam.code, "SYNTHETIC-INVALID-PAPER");
+    invalidManifest.paper.questionCount = 2;
+    const invalidForm = new FormData();
+    invalidForm.append("manifest", new Blob([JSON.stringify(invalidManifest)], { type: "application/json" }), "invalid-count.json");
+    invalidForm.append("questionPaper", new Blob([pdfBytes], { type: "application/pdf" }), "invalid-count.pdf");
+    const invalidResponse = await fetch(`${base}/imports`, { method: "POST", headers: { ...credentials, "Idempotency-Key": `test-${randomUUID()}` }, body: invalidForm });
+    const invalidBatch = await invalidResponse.json() as { id: string; status: string };
+    assert.equal(invalidResponse.status, 201);
+    assert.equal(invalidBatch.status, "VALIDATION_FAILED");
+    created.batchIds.push(invalidBatch.id);
+    const cancelResponse = await fetch(`${base}/imports/${invalidBatch.id}/cancel`, { method: "POST", headers: credentials });
+    assert.equal(cancelResponse.status, 201);
+    assert.equal((await cancelResponse.json() as { status: string }).status, "CANCELLED");
   } finally {
     const prisma = app.get(PrismaService);
-    for (const [index, batchId] of created.batchIds.entries()) {
-      await prisma.bookletQuestionMapping.deleteMany({ where: { questionVersion: { question: { importBatchId: batchId } } } });
-      await prisma.answerOption.deleteMany({ where: { questionVersion: { question: { importBatchId: batchId } } } });
-      await prisma.questionVersion.deleteMany({ where: { question: { importBatchId: batchId } } });
-      await prisma.question.deleteMany({ where: { importBatchId: batchId } });
-      await prisma.importBatch.update({ where: { id: batchId }, data: { paperId: null } });
-      const paperId = created.paperIds[index];
-      if (paperId) { await prisma.bookletQuestionMapping.deleteMany({ where: { paperBooklet: { paperId } } }); await prisma.paperBooklet.deleteMany({ where: { paperId } }); await prisma.paperScoringPolicy.deleteMany({ where: { paperId } }); await prisma.examinationPaper.update({ where: { id: paperId }, data: { sourceDocumentId: null, answerKeyDocumentId: null } }).catch(() => undefined); await prisma.examinationPaper.delete({ where: { id: paperId } }).catch(() => undefined); }
-      await prisma.sourceDocument.deleteMany({ where: { importBatchId: batchId } });
-      await prisma.importBatch.delete({ where: { id: batchId } });
+    if (userIds.length) {
+      const ownedBatches = await prisma.importBatch.findMany({ where: { createdById: { in: userIds } }, select: { id: true } });
+      const batchIds = [...new Set([...created.batchIds, ...ownedBatches.map((batch) => batch.id)])];
+      const ownedPapers = await prisma.examinationPaper.findMany({ where: { createdById: { in: userIds } }, select: { id: true } });
+      const paperIds = [...new Set([...created.paperIds, ...ownedPapers.map((paper) => paper.id)])];
+      if (batchIds.length) {
+        await prisma.bookletQuestionMapping.deleteMany({ where: { questionVersion: { question: { importBatchId: { in: batchIds } } } } });
+        await prisma.answerOption.deleteMany({ where: { questionVersion: { question: { importBatchId: { in: batchIds } } } } });
+        await prisma.questionVersion.deleteMany({ where: { question: { importBatchId: { in: batchIds } } } });
+        await prisma.question.deleteMany({ where: { importBatchId: { in: batchIds } } });
+        await prisma.importBatch.updateMany({ where: { id: { in: batchIds } }, data: { paperId: null } });
+      }
+      if (paperIds.length) {
+        await prisma.bookletQuestionMapping.deleteMany({ where: { paperBooklet: { paperId: { in: paperIds } } } });
+        await prisma.paperBooklet.deleteMany({ where: { paperId: { in: paperIds } } });
+        await prisma.paperScoringPolicy.deleteMany({ where: { paperId: { in: paperIds } } });
+        await prisma.examinationPaper.updateMany({ where: { id: { in: paperIds } }, data: { sourceDocumentId: null, answerKeyDocumentId: null } });
+        await prisma.examinationPaper.deleteMany({ where: { id: { in: paperIds } } });
+      }
+      await prisma.question.deleteMany({ where: { createdById: { in: userIds } } });
+      await prisma.sourceDocument.deleteMany({ where: { uploadedById: { in: userIds } } });
+      if (batchIds.length) await prisma.importBatch.deleteMany({ where: { id: { in: batchIds } } });
+      await prisma.questionTopic.deleteMany({ where: { question: { createdById: { in: userIds } } } });
+      await prisma.topic.deleteMany({ where: { createdById: { in: userIds } } });
+      await prisma.subject.deleteMany({ where: { createdById: { in: userIds } } });
+      await prisma.exam.deleteMany({ where: { createdById: { in: userIds } } });
+      await prisma.adminAuditLog.deleteMany({ where: { actorUserId: { in: userIds } } });
+      await prisma.session.deleteMany({ where: { userId: { in: userIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     }
-    if (created.subjectId) await prisma.subject.delete({ where: { id: created.subjectId } }).catch(() => undefined);
-    if (created.examId) await prisma.exam.delete({ where: { id: created.examId } }).catch(() => undefined);
-    if (userIds.length) { await prisma.adminAuditLog.deleteMany({ where: { actorUserId: { in: userIds } } }); await prisma.session.deleteMany({ where: { userId: { in: userIds } } }); await prisma.user.deleteMany({ where: { id: { in: userIds } } }); }
     (app.getHttpServer() as unknown as { closeAllConnections(): void }).closeAllConnections();
     scanner.close(); await app.close(); await rm(root, { recursive: true, force: true });
     for (const [name, value] of Object.entries({ ADMIN_MFA_ENCRYPTION_KEY: previous.mfa, DOCUMENT_SCANNER_HOST: previous.scannerHost, DOCUMENT_SCANNER_PORT: previous.scannerPort, DOCUMENT_STORAGE_DIR: previous.storage })) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
@@ -121,6 +163,44 @@ function fakeScanner(): Server {
       while (data.length >= 4) { const length = data.readUInt32BE(0); if (data.length < 4 + length) return; data = data.subarray(4 + length); if (length === 0) { socket.end("stream: OK\0"); return; } }
     });
   });
+}
+
+async function cleanupPriorSyntheticImports(prisma: PrismaService) {
+  const users = await prisma.user.findMany({ where: { name: "Import integration", email: { startsWith: "import-", endsWith: "@example.test" } }, select: { id: true } });
+  const userIds = users.map((user) => user.id);
+  if (!userIds.length) return;
+  const batches = await prisma.importBatch.findMany({ where: { createdById: { in: userIds } }, select: { id: true } });
+  const batchIds = batches.map((batch) => batch.id);
+  const papers = await prisma.examinationPaper.findMany({ where: { createdById: { in: userIds } }, select: { id: true } });
+  const paperIds = papers.map((paper) => paper.id);
+  if (batchIds.length) {
+    await prisma.questionReviewEvent.deleteMany({ where: { questionVersion: { question: { importBatchId: { in: batchIds } } } } });
+    await prisma.bookletQuestionMapping.deleteMany({ where: { questionVersion: { question: { importBatchId: { in: batchIds } } } } });
+    await prisma.answerOption.deleteMany({ where: { questionVersion: { question: { importBatchId: { in: batchIds } } } } });
+    await prisma.questionVersion.deleteMany({ where: { question: { importBatchId: { in: batchIds } } } });
+    await prisma.question.deleteMany({ where: { importBatchId: { in: batchIds } } });
+    await prisma.importBatch.updateMany({ where: { id: { in: batchIds } }, data: { paperId: null } });
+  }
+  if (paperIds.length) {
+    await prisma.bookletQuestionMapping.deleteMany({ where: { paperBooklet: { paperId: { in: paperIds } } } });
+    await prisma.paperBooklet.deleteMany({ where: { paperId: { in: paperIds } } });
+    await prisma.paperScoringPolicy.deleteMany({ where: { paperId: { in: paperIds } } });
+    await prisma.examinationPaper.updateMany({ where: { id: { in: paperIds } }, data: { sourceDocumentId: null, answerKeyDocumentId: null } });
+    await prisma.examinationPaper.deleteMany({ where: { id: { in: paperIds } } });
+  }
+  await prisma.sourceDocument.deleteMany({ where: { uploadedById: { in: userIds } } });
+  if (batchIds.length) await prisma.importBatch.deleteMany({ where: { id: { in: batchIds } } });
+  await prisma.questionTopic.deleteMany({ where: { question: { createdById: { in: userIds } } } });
+  await prisma.bookletQuestionMapping.deleteMany({ where: { questionVersion: { question: { createdById: { in: userIds } } } } });
+  await prisma.answerOption.deleteMany({ where: { questionVersion: { question: { createdById: { in: userIds } } } } });
+  await prisma.questionVersion.deleteMany({ where: { question: { createdById: { in: userIds } } } });
+  await prisma.question.deleteMany({ where: { createdById: { in: userIds } } });
+  await prisma.topic.deleteMany({ where: { createdById: { in: userIds } } });
+  await prisma.subject.deleteMany({ where: { createdById: { in: userIds } } });
+  await prisma.exam.deleteMany({ where: { createdById: { in: userIds } } });
+  await prisma.adminAuditLog.deleteMany({ where: { actorUserId: { in: userIds } } });
+  await prisma.session.deleteMany({ where: { userId: { in: userIds } } });
+  await prisma.user.deleteMany({ where: { id: { in: userIds } } });
 }
 
 function manifest(examCode: string, paperCode = "SYNTHETIC-PAPER", answerKeyUsesQuestionPaper = true) { return {

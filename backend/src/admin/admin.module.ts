@@ -15,10 +15,12 @@ import { QuestionBankImportService } from "./question-bank-import.service";
 import { ClamAvScannerService } from "./clamav-scanner.service";
 import { PrivateDocumentStorageService } from "./private-document-storage.service";
 import { DocumentSecurityService } from "./document-security.service";
+import { QuestionBankWorkflowController, PublicQuestionBankController } from "./question-bank-workflow.controller";
+import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
 
 @Module({
   imports: [PrismaModule],
-  controllers: [AdminController, QuestionBankController, QuestionBankImportController],
-  providers: [AdminAuditService, AdminMfaService, QuestionBankService, QuestionBankImportService, ClamAvScannerService, PrivateDocumentStorageService, DocumentSecurityService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
+  controllers: [AdminController, QuestionBankController, QuestionBankImportController, QuestionBankWorkflowController, PublicQuestionBankController],
+  providers: [AdminAuditService, AdminMfaService, QuestionBankService, QuestionBankImportService, QuestionBankWorkflowService, ClamAvScannerService, PrivateDocumentStorageService, DocumentSecurityService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
 })
 export class AdminModule {}

@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Headers, Param, ParseUUIDPipe, Post, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileFieldsInterceptor } from "@nestjs/platform-express";
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { memoryStorage } from "multer";
@@ -9,6 +9,7 @@ import { AdminMfaGuard } from "./admin-mfa.guard";
 import { VerifiedEmailGuard } from "./verified-email.guard";
 import { DocumentSecurityService } from "./document-security.service";
 import { QuestionBankImportService } from "./question-bank-import.service";
+import { SourceEvidenceDto } from "./question-bank-workflow.dto";
 import { SourceProvenanceDto } from "./question-bank-import.dto";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { Roles } from "../auth/roles.decorator";
@@ -50,6 +51,8 @@ export class QuestionBankImportController {
     response.setHeader("Content-Type", result.document.mimeType); response.setHeader("Content-Disposition", `attachment; filename="${result.document.id}.${result.document.mimeType === "application/pdf" ? "pdf" : "json"}"`);
     response.send(result.buffer);
   }
+
+  @Patch("documents/:id/permission-evidence") updateSourceEvidence(@Param("id", ParseUUIDPipe) id: string, @Body() body: SourceEvidenceDto, @Req() request: AuthenticatedRequest) { return this.documents.updateSourceEvidence(id, body, request.auth!.user); }
 
   @Get("imports/schema") schema() { return this.imports.schema(); }
   @Get("imports") list(@Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("search") search?: string) { return this.imports.list(numberQuery(page, 1, 100_000), numberQuery(pageSize, 25, 100), search); }

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { QuestionLifecycle } from "../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthenticatedUser } from "../auth/auth.types";
-import { CategoryDto, CreateDraftQuestionDto, CreatePaperDto, DraftOptionDto, EntityDto, PageQueryDto, UpdateCategoryDto, UpdateDraftQuestionDto, UpdateEntityDto, UpdatePaperDto } from "./question-bank.dto";
+import { CategoryDto, CreateDraftQuestionDto, CreatePaperDto, DraftOptionDto, DraftBookletMappingDto, EntityDto, PageQueryDto, UpdateCategoryDto, UpdateDraftQuestionDto, UpdateEntityDto, UpdatePaperDto } from "./question-bank.dto";
 
 type Page<T> = { items: T[]; page: number; pageSize: number; total: number; pageCount: number };
 const optionKeys = ["A", "B", "C", "D"];
@@ -87,7 +87,7 @@ export class QuestionBankService {
     const booklets = [...new Set([dto.bookletCode, ...(dto.additionalBookletCodes ?? [])].map(normalizeCode))];
     if (booklets.length !== 1 + (dto.additionalBookletCodes?.length ?? 0)) throw new BadRequestException("Booklet codes must be unique");
     return this.write("paper", "created", () => this.prisma.examinationPaper.create({ data: {
-      subjectId, paperYear: dto.paperYear, session: dto.session.trim(), paperCode: normalizeCode(dto.paperCode), bookletCode: normalizeCode(dto.bookletCode), examDate: dto.examDate ? new Date(dto.examDate) : undefined,
+      subjectId, paperYear: dto.paperYear, session: dto.session.trim(), paperCode: normalizeCode(dto.paperCode), bookletCode: normalizeCode(dto.bookletCode), answerKeyType: dto.answerKeyType, examDate: dto.examDate ? new Date(dto.examDate) : undefined,
       sourceDocumentId: dto.sourceDocumentId, answerKeyDocumentId: dto.answerKeyDocumentId, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerKeyMetadata: dto.officialAnswerKeyMetadata as never, createdById: actor.id,
       scoringPolicy: { create: { correctMarks: dto.scoringPolicy.correctMarks, incorrectMarks: dto.scoringPolicy.incorrectMarks, unansweredMarks: dto.scoringPolicy.unansweredMarks, policyReference: dto.scoringPolicy.policyReference, metadata: dto.scoringPolicy.metadata as never } },
       booklets: { create: booklets.map((code) => ({ code })) },
@@ -99,7 +99,7 @@ export class QuestionBankService {
       await this.requireActive(this.prisma.examinationPaper, id);
       return this.prisma.examinationPaper.update({ where: { id }, data: {
         paperYear: dto.paperYear, session: dto.session?.trim(), paperCode: dto.paperCode ? normalizeCode(dto.paperCode) : undefined,
-        bookletCode: dto.bookletCode ? normalizeCode(dto.bookletCode) : undefined, examDate: dto.examDate ? new Date(dto.examDate) : undefined,
+        bookletCode: dto.bookletCode ? normalizeCode(dto.bookletCode) : undefined, answerKeyType: dto.answerKeyType, examDate: dto.examDate ? new Date(dto.examDate) : undefined,
         sourceDocumentId: dto.sourceDocumentId, answerKeyDocumentId: dto.answerKeyDocumentId, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerKeyMetadata: dto.officialAnswerKeyMetadata as never,
         ...(dto.scoringPolicy ? { scoringPolicy: { upsert: { create: dto.scoringPolicy as never, update: dto.scoringPolicy as never } } } : {}),
       }, include: { scoringPolicy: true, booklets: true } });
@@ -114,15 +114,18 @@ export class QuestionBankService {
   }
   async createDraftQuestion(paperId: string, dto: CreateDraftQuestionDto, actor: AuthenticatedUser) {
     await this.requireActive(this.prisma.examinationPaper, paperId);
-    this.validateOptions(dto.options, dto.correctOptionKey, dto.unresolvedReason);
+    this.validateOptions(dto.options, dto.correctOptionKey, dto.unresolvedReason, dto.sourceDisposition !== "DELETED");
+    if (dto.sourceDisposition === "UNRESOLVED" && dto.correctOptionKey) throw new BadRequestException("Unresolved questions cannot contain an official answer");
     await this.validateSourceDocuments([dto.sourceDocumentId]);
     await this.validateTopics(paperId, dto.topicIds ?? []);
+    await this.validateBookletMappings(paperId, dto.bookletMappings ?? [], dto.correctOptionKey);
     return this.write("question", "draft_created", () => this.prisma.question.create({ data: {
-      paperId, originalQuestionNumber: dto.originalQuestionNumber.trim(), lifecycle: QuestionLifecycle.DRAFT, createdById: actor.id,
+      paperId, originalQuestionNumber: dto.originalQuestionNumber.trim(), lifecycle: QuestionLifecycle.DRAFT, sourceDisposition: dto.sourceDisposition, createdById: actor.id,
       topics: { create: (dto.topicIds ?? []).map((topicId) => ({ topicId })) },
-      versions: { create: { version: 1, lifecycle: QuestionLifecycle.DRAFT, questionText: dto.questionText, explanation: dto.explanation, correctOptionKey: dto.correctOptionKey, unresolvedReason: dto.correctOptionKey ? undefined : dto.unresolvedReason,
+      versions: { create: { version: 1, lifecycle: QuestionLifecycle.DRAFT, questionText: dto.questionText, questionTextMl: dto.questionTextMl, originalLanguage: dto.originalLanguage, explanation: dto.explanation, explanationMl: dto.explanationMl, correctOptionKey: dto.correctOptionKey, unresolvedReason: dto.correctOptionKey ? undefined : dto.unresolvedReason,
         sourceDocumentId: dto.sourceDocumentId, sourcePage: dto.sourcePage, officialAnswerKeyPage: dto.officialAnswerKeyPage, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerMetadata: dto.officialAnswerMetadata as never,
         options: { create: dto.options.map(optionData) },
+        bookletMappings: { create: (dto.bookletMappings ?? []).map((mapping) => ({ paperBookletId: mapping.paperBookletId, originalQuestionNumber: dto.originalQuestionNumber.trim(), optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: mapping.officialCorrectOptionKey ?? dto.correctOptionKey, answerKeyPage: mapping.answerKeyPage ?? dto.officialAnswerKeyPage })) },
       } },
     }, include: { topics: { include: { topic: true } }, versions: { include: { options: { orderBy: { originalOrder: "asc" } } } } } }), undefined, actor.id);
   }
@@ -132,16 +135,25 @@ export class QuestionBankService {
       const version = question?.versions[0];
       if (!question || question.archivedAt) throw new NotFoundException("Question not found");
       if (!version || version.lifecycle !== QuestionLifecycle.DRAFT || question.lifecycle !== QuestionLifecycle.DRAFT) throw new ConflictException("Only the current draft question can be edited");
-      if (dto.options) this.validateOptions(dto.options, dto.correctOptionKey ?? version.correctOptionKey ?? undefined, dto.unresolvedReason ?? version.unresolvedReason ?? undefined);
+      if (dto.options) this.validateOptions(dto.options, dto.correctOptionKey ?? version.correctOptionKey ?? undefined, dto.unresolvedReason ?? version.unresolvedReason ?? undefined, (dto.sourceDisposition ?? question.sourceDisposition) !== "DELETED");
+      const nextDisposition = dto.sourceDisposition ?? question.sourceDisposition;
+      if (nextDisposition !== "ACTIVE" && dto.correctOptionKey) throw new BadRequestException("Deleted or unresolved questions cannot contain an official answer");
+      if (nextDisposition === "UNRESOLVED" && !(dto.unresolvedReason ?? version.unresolvedReason)?.trim()) throw new BadRequestException("An unresolved question requires a reason");
       if (dto.correctOptionKey && !dto.options) {
         const existing = await this.prisma.answerOption.findMany({ where: { questionVersionId: version.id }, select: { optionKey: true } });
         if (!existing.some((option) => option.optionKey === dto.correctOptionKey)) throw new BadRequestException("Correct answer must match one of the four options");
       }
       if (dto.sourceDocumentId) await this.validateSourceDocuments([dto.sourceDocumentId]);
       if (dto.topicIds) await this.validateTopics(question.paperId, dto.topicIds);
+      if (dto.bookletMappings) await this.validateBookletMappings(question.paperId, dto.bookletMappings, dto.correctOptionKey ?? version.correctOptionKey ?? undefined);
       return this.prisma.$transaction(async (tx) => {
-        await tx.questionVersion.update({ where: { id: version.id }, data: { questionText: dto.questionText, explanation: dto.explanation, correctOptionKey: dto.correctOptionKey, unresolvedReason: dto.correctOptionKey ? null : dto.unresolvedReason, sourceDocumentId: dto.sourceDocumentId, sourcePage: dto.sourcePage, officialAnswerKeyPage: dto.officialAnswerKeyPage, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerMetadata: dto.officialAnswerMetadata as never,
+        await tx.question.update({ where: { id }, data: { sourceDisposition: dto.sourceDisposition } });
+        await tx.questionVersion.update({ where: { id: version.id }, data: { questionText: dto.questionText, questionTextMl: dto.questionTextMl, originalLanguage: dto.originalLanguage, explanation: dto.explanation, explanationMl: dto.explanationMl, correctOptionKey: nextDisposition === "ACTIVE" ? dto.correctOptionKey : null, unresolvedReason: dto.correctOptionKey || nextDisposition === "DELETED" ? null : dto.unresolvedReason, sourceDocumentId: dto.sourceDocumentId, sourcePage: dto.sourcePage, officialAnswerKeyPage: dto.officialAnswerKeyPage, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerMetadata: dto.officialAnswerMetadata as never,
           ...(dto.options ? { options: { deleteMany: {}, create: dto.options.map(optionData) } } : {}) } });
+        if (dto.bookletMappings) {
+          await tx.bookletQuestionMapping.deleteMany({ where: { questionVersionId: version.id } });
+          await tx.bookletQuestionMapping.createMany({ data: dto.bookletMappings.map((mapping) => ({ paperBookletId: mapping.paperBookletId, questionVersionId: version.id, originalQuestionNumber: question.originalQuestionNumber, optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: mapping.officialCorrectOptionKey ?? dto.correctOptionKey ?? version.correctOptionKey, answerKeyPage: mapping.answerKeyPage ?? dto.officialAnswerKeyPage ?? version.officialAnswerKeyPage })) });
+        }
         if (dto.topicIds) {
           await tx.questionTopic.deleteMany({ where: { questionId: id } });
           await tx.questionTopic.createMany({ data: dto.topicIds.map((topicId) => ({ questionId: id, topicId })) });
@@ -152,12 +164,12 @@ export class QuestionBankService {
   }
   async archiveQuestion(id: string, actor?: AuthenticatedUser) { return this.archive(this.prisma.question, "question", id, actor?.id); }
 
-  private validateOptions(options: DraftOptionDto[], correctOptionKey?: string, unresolvedReason?: string) {
+  private validateOptions(options: DraftOptionDto[], correctOptionKey?: string, unresolvedReason?: string, requireResolution = true) {
     const keys = options.map((item) => item.key);
     const orders = options.map((item) => item.originalOrder);
     if (new Set(keys).size !== 4 || optionKeys.some((key) => !keys.includes(key)) || new Set(orders).size !== 4 || orders.some((order) => order < 1 || order > 4)) throw new BadRequestException("A question requires four uniquely keyed options in original order");
     if (correctOptionKey && !keys.includes(correctOptionKey)) throw new BadRequestException("Correct answer must match one of the four options");
-    if (!correctOptionKey && !unresolvedReason?.trim()) throw new BadRequestException("An unresolved draft requires a reason");
+    if (requireResolution && !correctOptionKey && !unresolvedReason?.trim()) throw new BadRequestException("An unresolved draft requires a reason");
   }
   private async validateTopics(paperId: string, topicIds: string[]) {
     if (new Set(topicIds).size !== topicIds.length) throw new BadRequestException("Topic IDs must be unique");
@@ -165,6 +177,14 @@ export class QuestionBankService {
     const paper = await this.prisma.examinationPaper.findUnique({ where: { id: paperId }, select: { subjectId: true } });
     const count = await this.prisma.topic.count({ where: { id: { in: topicIds }, subjectId: paper!.subjectId, archivedAt: null } });
     if (count !== topicIds.length) throw new BadRequestException("Every topic must be active and belong to this paper's subject");
+  }
+  private async validateBookletMappings(paperId: string, mappings: DraftBookletMappingDto[], correctOptionKey?: string) {
+    if (!mappings.length) return;
+    const paper = await this.prisma.examinationPaper.findUnique({ where: { id: paperId }, include: { booklets: { select: { id: true } } } });
+    if (!paper) throw new NotFoundException("Paper not found");
+    const bookletIds = new Set(paper.booklets.map((booklet) => booklet.id));
+    if (new Set(mappings.map((mapping) => mapping.paperBookletId)).size !== mappings.length || mappings.some((mapping) => !bookletIds.has(mapping.paperBookletId))) throw new BadRequestException("Booklet mappings must refer to unique booklets on this paper");
+    if (mappings.some((mapping) => new Set(mapping.optionOrder).size !== 4 || optionKeys.some((key) => !mapping.optionOrder.includes(key)) || correctOptionKey && !(mapping.officialCorrectOptionKey ?? correctOptionKey))) throw new BadRequestException("Booklet option mappings or official answers are invalid");
   }
   private async validateSourceDocuments(ids: (string | undefined)[]) {
     const distinct = [...new Set(ids.filter((id): id is string => Boolean(id)))];
@@ -208,4 +228,4 @@ export class QuestionBankService {
 }
 
 function normalizeCode(value: string): string { return value.trim().toUpperCase(); }
-function optionData(option: DraftOptionDto) { return { optionKey: option.key, originalOrder: option.originalOrder, optionText: option.text }; }
+function optionData(option: DraftOptionDto) { return { optionKey: option.key, originalOrder: option.originalOrder, optionText: option.text, optionTextMl: option.textMl }; }

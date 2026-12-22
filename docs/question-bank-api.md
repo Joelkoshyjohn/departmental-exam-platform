@@ -126,4 +126,57 @@ Content-Type: application/json
 }
 ```
 
-Expected status codes: `201` for create and archive actions, `200` for reads/updates, `400` for invalid fields or relationships, `401` without a session, `403` without role/MFA/CSRF authorization, `404` for missing or archived parents, and `409` for duplicate identifiers or a non-draft edit. No permanent delete endpoint exists. Stage 1 does not publish, OCR, import files, or expose candidate-facing questions.
+Expected status codes: `201` for create and archive actions, `200` for reads/updates, `400` for invalid fields or relationships, `401` without a session, `403` without role/MFA/CSRF authorization, `404` for missing or archived parents, and `409` for duplicate identifiers or a non-draft edit. No permanent delete endpoint exists.
+
+## Stage 3 review and publication APIs
+
+These routes require a verified, MFA-verified `ADMIN` or `SUPER_ADMIN` session. State-changing routes also require the configured `Origin` and session-bound `X-CSRF-Token`. Existing `EDITOR` and `REVIEWER` roles are not granted new access while the SRS permission matrix remains unapproved. Approval requires a different administrator from the draft creator.
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/admin/question-bank/review/queue` | Paginated pending review; supports `page`, `pageSize`, `search`, `paperId` |
+| `GET` | `/admin/question-bank/questions/:id/review` | Question, paper/scoring, source evidence and review history |
+| `GET` | `/admin/question-bank/papers/:id/review` | Paper and its reviewable question details |
+| `GET` | `/admin/question-bank/questions/:id/source-comparison` | Stored source references and permission evidence; actual file preview uses the audited private document route |
+| `POST` | `/admin/question-bank/questions/:id/validate` | Validate content/evidence and move `DRAFT` to `VALIDATED` |
+| `POST` | `/admin/question-bank/questions/:id/submit-review` | Submit `VALIDATED` to `PENDING_REVIEW` |
+| `POST` | `/admin/question-bank/questions/:id/approve` | Approve eligible pending question; server records reviewer and timestamp |
+| `POST` | `/admin/question-bank/questions/:id/reject` | Return pending item to `DRAFT`; requires a rejection reason |
+| `POST` | `/admin/question-bank/questions/:id/comments` | Add an audited review comment |
+| `POST` | `/admin/question-bank/review/bulk/validate` | Validate each supplied question independently and return per-item results |
+| `POST` | `/admin/question-bank/review/bulk/approve` | Approve each eligible pending question independently; returns per-item results |
+| `POST` | `/admin/question-bank/questions/:id/publish` | Publish one approved question with `accessTier: "FREE_SAMPLE"` or `"PREMIUM"` |
+| `POST` | `/admin/question-bank/papers/:id/publish` | Publish eligible approved questions in a paper at the selected access tier |
+| `POST` | `/admin/question-bank/questions/:id/withdraw` | Withdraw from future use while retaining published history |
+| `POST` | `/admin/question-bank/papers/:id/withdraw` | Withdraw all published questions in a paper |
+| `GET` | `/admin/question-bank/papers/:id/preview` | Admin preview, including answer data for authorized staff |
+| `GET` | `/question-bank/public/papers/:id/preview` | Customer-safe published free sample; no correct-answer fields |
+
+Example approval lifecycle (include session cookies, `Origin`, and CSRF token on every POST):
+
+```http
+POST {{api}}/admin/question-bank/questions/{{questionId}}/validate
+POST {{api}}/admin/question-bank/questions/{{questionId}}/submit-review
+POST {{api}}/admin/question-bank/questions/{{questionId}}/approve
+Content-Type: application/json
+
+{}
+```
+
+An approval response is based on server-side role/session data; clients cannot submit reviewer identity, approval state or verification timestamp. Validation requires all four options with preserved original order, an official answer for active content, a valid paper scoring policy, source page/answer-key references and documented reproduction permission. English and Malayalam fields are retained. Every active question must have mappings for configured booklets. Unresolved records and deleted source questions may be retained for review history but cannot be published. Optional absent explanations are represented as unavailable.
+
+Publish an approved question:
+
+```http
+POST {{api}}/admin/question-bank/questions/{{questionId}}/publish
+Origin: {{webOrigin}}
+Cookie: dep_session={{session}}; dep_csrf={{csrf}}
+X-CSRF-Token: {{csrf}}
+Content-Type: application/json
+
+{ "accessTier": "FREE_SAMPLE" }
+```
+
+The paper publish body uses the same `accessTier` field. Publishing is transactional and uses conditional state updates to prevent duplicate concurrent publication. Published `QuestionVersion` content remains immutable. Withdrawal prevents the parent question from appearing in new previews while retaining the historical published version and audit trail. Public sample responses are `Cache-Control: private, no-store` and omit correct answers. Premium delivery requires a customer entitlement system that is outside this stage; the public sample endpoint therefore returns only free samples. Do not treat admin previews as customer payloads.
+
+Typical responses: `200` for successful review/publish operations, `400` for malformed input, `401` without a valid session, `403` for role/MFA/CSRF denial, `404` for inaccessible/missing records, `409` for invalid transitions, self-approval or concurrent state conflicts, and `422` when required content or evidence is incomplete. Bulk endpoints return an independent success/error result for every requested id.

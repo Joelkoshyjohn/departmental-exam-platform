@@ -4,7 +4,7 @@ import {
   IsDefined, IsObject, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min,
   ValidateNested,
 } from "class-validator";
-import { QuestionLifecycle } from "../generated/prisma/client";
+import { AnswerKeyType, ContentLanguage, QuestionLifecycle, QuestionSourceDisposition } from "../generated/prisma/client";
 
 export class PageQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
@@ -51,6 +51,7 @@ export class CreatePaperDto {
   @IsString() @Length(1, 80) session!: string;
   @IsString() @Length(1, 80) paperCode!: string;
   @IsString() @Length(1, 80) bookletCode!: string;
+  @IsOptional() @IsEnum(AnswerKeyType) answerKeyType?: AnswerKeyType;
   @IsOptional() @IsDateString() examDate?: string;
   @IsOptional() @IsUUID() sourceDocumentId?: string;
   @IsOptional() @IsUUID() answerKeyDocumentId?: string;
@@ -64,6 +65,7 @@ export class UpdatePaperDto {
   @IsOptional() @IsString() @Length(1, 80) session?: string;
   @IsOptional() @IsString() @Length(1, 80) paperCode?: string;
   @IsOptional() @IsString() @Length(1, 80) bookletCode?: string;
+  @IsOptional() @IsEnum(AnswerKeyType) answerKeyType?: AnswerKeyType;
   @IsOptional() @IsDateString() examDate?: string;
   @IsOptional() @IsUUID() sourceDocumentId?: string;
   @IsOptional() @IsUUID() answerKeyDocumentId?: string;
@@ -75,11 +77,22 @@ export class DraftOptionDto {
   @IsString() @IsIn(["A", "B", "C", "D"]) key!: string;
   @Type(() => Number) @IsInt() @Min(1) @Max(4) originalOrder!: number;
   @IsString() @Length(1, 12000) text!: string;
+  @IsOptional() @IsString() @MaxLength(12000) textMl?: string;
+}
+export class DraftBookletMappingDto {
+  @IsUUID() paperBookletId!: string;
+  @IsArray() @ArrayMinSize(4) @ArrayMaxSize(4) @IsIn(["A", "B", "C", "D"], { each: true }) optionOrder!: string[];
+  @IsOptional() @IsIn(["A", "B", "C", "D"]) officialCorrectOptionKey?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) answerKeyPage?: number;
 }
 export class CreateDraftQuestionDto {
   @IsString() @Length(1, 40) originalQuestionNumber!: string;
+  @IsOptional() @IsEnum(QuestionSourceDisposition) sourceDisposition?: QuestionSourceDisposition;
   @IsString() @Length(1, 30000) questionText!: string;
+  @IsOptional() @IsString() @MaxLength(30000) questionTextMl?: string;
+  @IsOptional() @IsEnum(ContentLanguage) originalLanguage?: ContentLanguage;
   @IsOptional() @IsString() @MaxLength(30000) explanation?: string;
+  @IsOptional() @IsString() @MaxLength(30000) explanationMl?: string;
   @IsOptional() @IsIn(["A", "B", "C", "D"]) correctOptionKey?: string;
   @IsOptional() @IsString() @MaxLength(2000) unresolvedReason?: string;
   @IsArray() @ArrayMinSize(4) @ArrayMaxSize(4) @ValidateNested({ each: true }) @Type(() => DraftOptionDto) options!: DraftOptionDto[];
@@ -89,10 +102,15 @@ export class CreateDraftQuestionDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) officialAnswerKeyPage?: number;
   @IsOptional() @IsString() @MaxLength(255) officialAnswerKeyRef?: string;
   @IsOptional() @IsObject() officialAnswerMetadata?: Record<string, unknown>;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => DraftBookletMappingDto) bookletMappings?: DraftBookletMappingDto[];
 }
 export class UpdateDraftQuestionDto {
+  @IsOptional() @IsEnum(QuestionSourceDisposition) sourceDisposition?: QuestionSourceDisposition;
   @IsOptional() @IsString() @Length(1, 30000) questionText?: string;
+  @IsOptional() @IsString() @MaxLength(30000) questionTextMl?: string;
+  @IsOptional() @IsEnum(ContentLanguage) originalLanguage?: ContentLanguage;
   @IsOptional() @IsString() @MaxLength(30000) explanation?: string;
+  @IsOptional() @IsString() @MaxLength(30000) explanationMl?: string;
   @IsOptional() @IsIn(["A", "B", "C", "D"]) correctOptionKey?: string;
   @IsOptional() @IsString() @MaxLength(2000) unresolvedReason?: string;
   @IsOptional() @IsArray() @ArrayMinSize(4) @ArrayMaxSize(4) @ValidateNested({ each: true }) @Type(() => DraftOptionDto) options?: DraftOptionDto[];
@@ -102,4 +120,5 @@ export class UpdateDraftQuestionDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) officialAnswerKeyPage?: number;
   @IsOptional() @IsString() @MaxLength(255) officialAnswerKeyRef?: string;
   @IsOptional() @IsObject() officialAnswerMetadata?: Record<string, unknown>;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => DraftBookletMappingDto) bookletMappings?: DraftBookletMappingDto[];
 }

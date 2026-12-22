@@ -75,6 +75,21 @@ enum QuestionReviewStatus {
   REJECTED
 }
 
+enum QuestionAccessTier {
+  FREE_SAMPLE
+  PREMIUM
+}
+
+enum QuestionReviewEventAction {
+  VALIDATED
+  SUBMITTED
+  APPROVED
+  REJECTED
+  COMMENTED
+  PUBLISHED
+  WITHDRAWN
+}
+
 model User {
   id                        String                 @id @default(uuid()) @db.Uuid
   name                      String
@@ -103,6 +118,7 @@ model User {
   uploadedDocuments         SourceDocument[]       @relation("SourceDocumentUploader")
   questionImportBatches     ImportBatch[]          @relation("QuestionImportCreatedBy")
   reviewedQuestionVersions  QuestionVersion[]      @relation("QuestionVersionReviewer")
+  questionReviewEvents      QuestionReviewEvent[]
 }
 
 model Session {
@@ -352,6 +368,7 @@ model Question {
   sourceDisposition      QuestionSourceDisposition @default(ACTIVE)
   importBatchId          String?                   @db.Uuid
   archivedAt             DateTime?
+  withdrawnAt            DateTime?
   createdById            String                    @db.Uuid
   createdAt              DateTime                  @default(now())
   updatedAt              DateTime                  @updatedAt
@@ -385,6 +402,8 @@ model QuestionVersion {
   translationVerifiedAt  DateTime?
   reviewedAt             DateTime?
   reviewedById           String?                  @db.Uuid
+  accessTier             QuestionAccessTier?
+  publishedAt            DateTime?
   correctOptionKey       String?                  @db.VarChar(1)
   unresolvedReason       String?                  @db.Text
   sourceDocumentId       String?                  @db.Uuid
@@ -399,9 +418,27 @@ model QuestionVersion {
   reviewedBy             User?                    @relation("QuestionVersionReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
   options                AnswerOption[]
   bookletMappings        BookletQuestionMapping[]
+  reviewEvents           QuestionReviewEvent[]
 
   @@unique([questionId, version])
   @@index([lifecycle])
+}
+
+model QuestionReviewEvent {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  questionVersionId  String                    @db.Uuid
+  actorUserId        String                    @db.Uuid
+  action             QuestionReviewEventAction
+  fromLifecycle      QuestionLifecycle?
+  toLifecycle        QuestionLifecycle?
+  comment            String?                   @db.Text
+  rejectionReason    String?                   @db.Text
+  createdAt          DateTime                  @default(now())
+  questionVersion    QuestionVersion           @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+  actor              User                      @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([questionVersionId, createdAt])
+  @@index([actorUserId, createdAt])
 }
 
 model QuestionTopic {

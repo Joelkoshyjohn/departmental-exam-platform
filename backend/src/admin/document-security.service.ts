@@ -2,12 +2,13 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFStream } from "pdf-lib";
-import { QuestionLifecycle, ReproductionPermissionStatus } from "../generated/prisma/client";
+import { ReproductionPermissionStatus } from "../generated/prisma/client";
 import { AuthenticatedUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma/prisma.service";
 import { ClamAvScannerService } from "./clamav-scanner.service";
 import { PrivateDocumentStorageService } from "./private-document-storage.service";
 import type { SourceProvenanceDto } from "./question-bank-import.dto";
+import type { SourceEvidenceDto } from "./question-bank-workflow.dto";
 
 const activePdfKeys = new Set(["/OpenAction", "/AA", "/JS", "/JavaScript", "/EmbeddedFiles", "/EF", "/RichMedia", "/XFA", "/AcroForm", "/Launch", "/SubmitForm", "/ImportData", "/GoToR", "/Rendition", "/Movie", "/Sound", "/3D", "/FileAttachment"]);
 const activePdfActions = new Set(["/JavaScript", "/Launch", "/SubmitForm", "/ImportData", "/GoToR", "/Rendition", "/Movie", "/Sound", "/URI"]);
@@ -92,6 +93,18 @@ export class DocumentSecurityService {
     if (createHash("sha256").update(buffer).digest("hex") !== document.sha256) throw new UnprocessableEntityException("Stored document checksum does not match its metadata");
     await this.audit(actor.id, "source_document", "retrieved", document.id);
     return { buffer, document };
+  }
+
+  async updateSourceEvidence(id: string, dto: SourceEvidenceDto, actor: AuthenticatedUser) {
+    if (dto.reproductionPermissionStatus === ReproductionPermissionStatus.CONFIRMED && !dto.permissionEvidenceRef?.trim()) throw new BadRequestException("Confirmed reproduction permission requires an evidence reference");
+    const document = await this.prisma.sourceDocument.findUnique({ where: { id }, select: { id: true } });
+    if (!document) throw new NotFoundException("Source document not found");
+    const result = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.sourceDocument.update({ where: { id }, data: { provenance: dto.provenance.trim(), sourceOwner: dto.sourceOwner.trim(), reproductionPermissionStatus: dto.reproductionPermissionStatus, permissionEvidenceRef: dto.permissionEvidenceRef?.trim() || null }, select: { id: true, provenance: true, sourceOwner: true, reproductionPermissionStatus: true, permissionEvidenceRef: true, createdAt: true } });
+      await tx.adminAuditLog.create({ data: { actorUserId: actor.id, targetType: "source_document", targetRecordId: id, action: "question_bank.source_document.evidence_updated" } });
+      return updated;
+    });
+    return result;
   }
 
   async readPrivate(reference: string): Promise<Buffer> { return this.storage.read(reference); }
