@@ -1,10 +1,9 @@
 import "reflect-metadata";
-import { NestFactory } from "@nestjs/core";
-import { AppModule } from "./app.module";
+import "dotenv/config";
+import { createApplication } from "./application";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.enableCors();
+  const app = await createApplication();
   await app.listen(Number(process.env.PORT) || 4000);
 }
 

@@ -1,4 +1,7 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "dist"]
+  "compilerOptions": {
+    "rootDir": "src"
+  },
+  "exclude": ["node_modules", "dist", "prisma7.config.ts"]
 }
