@@ -2,6 +2,10 @@
 
 This repository contains a Next.js frontend and a NestJS API. The backend uses Prisma with PostgreSQL.
 
+## Public branding and content policy
+
+The public frontend uses independent **Departmental Exam Preparation Platform** branding and does not use government names, emblems or logos as platform branding. Original practice questions are described as based on previous-year examination patterns; reproduced previous-year papers must be identified separately. The footer and About page carry a non-affiliation disclaimer. Source references, copyright and reproduction-permission records remain in the private Question Bank CMS. The publishing workflow requires confirmed reproduction permission with evidence for source documents before source-based questions can be published. Apply the same policy to future frontend pages and content labels.
+
 ## Backend setup
 
 ```powershell

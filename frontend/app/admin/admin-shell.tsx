@@ -75,7 +75,7 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
     <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
       <aside className="border-b border-slate-200 bg-white lg:min-h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
         <div className="px-5 py-5">
-          <Link className="font-semibold tracking-tight" href="/admin">Departmental Exam Platform</Link>
+          <Link className="font-semibold tracking-tight" href="/admin">Departmental Exam Preparation Platform</Link>
           <p className="mt-1 text-xs text-slate-500">Administrator console</p>
         </div>
         <nav aria-label="Administrator navigation" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:overflow-visible">
