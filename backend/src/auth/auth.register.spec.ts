@@ -6,6 +6,8 @@ import { validate } from "class-validator";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthService, REGISTRATION_RESPONSE } from "./auth.service";
 import { RegisterDto } from "./register.dto";
+import { EmailService } from "./email.service";
+import { createHash } from "node:crypto";
 
 const validInput = {
   name: "  Ada Lovelace  ",
@@ -17,19 +19,44 @@ function createDto(input: Record<string, unknown>) {
   return plainToInstance(RegisterDto, input);
 }
 
-function createService(create: (args: { data: Record<string, unknown> }) => Promise<unknown>) {
-  const prisma = {
+function createService(
+  create: (args: { data: Record<string, unknown> }) => Promise<unknown>,
+  sendVerification: (email: string, token: string) => Promise<void> = async () => undefined,
+  onTokenCreate: (data: Record<string, unknown>) => void = () => undefined,
+) {
+  let prisma: Record<string, unknown>;
+  const tx = {
+    verificationToken: {
+      deleteMany: async () => ({ count: 0 }),
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        onTokenCreate(data);
+        return { id: "token-id" };
+      },
+    },
+  };
+  prisma = {
     user: { create },
-  } as unknown as PrismaService;
-  return new AuthService(prisma);
+    verificationToken: tx.verificationToken,
+    $transaction: async (operation: (client: typeof tx) => Promise<unknown>) => operation(tx),
+  };
+  return new AuthService(
+    prisma as unknown as PrismaService,
+    { sendVerification } as unknown as EmailService,
+  );
 }
 
 test("register normalizes input, stores an Argon2id hash, and assigns CUSTOMER", async () => {
   let createdData: Record<string, unknown> | undefined;
-  const service = createService(async ({ data }) => {
-    createdData = data;
-    return data;
-  });
+  let sent: { email: string; token: string } | undefined;
+  let verificationRecord: Record<string, unknown> | undefined;
+  const service = createService(
+    async ({ data }) => {
+      createdData = data;
+      return { id: "user-id", email: data.email };
+    },
+    async (email, token) => { sent = { email, token }; },
+    (data) => { verificationRecord = data; },
+  );
 
   const result = await service.register(createDto(validInput));
 
@@ -46,6 +73,21 @@ test("register normalizes input, stores an Argon2id hash, and assigns CUSTOMER",
   );
   assert.equal("password" in result, false);
   assert.equal("passwordHash" in result, false);
+  assert.equal(sent?.email, "ada@example.com");
+  assert.equal(sent?.token.length, 43);
+  assert.equal(
+    verificationRecord?.tokenHash,
+    createHash("sha256").update(sent!.token).digest("hex"),
+  );
+  assert.ok((verificationRecord?.expiresAt as Date).getTime() > Date.now());
+});
+
+test("email delivery failure does not lose the registration", async () => {
+  const service = createService(
+    async ({ data }) => ({ id: "user-id", email: data.email }),
+    async () => { throw new Error("SMTP unavailable"); },
+  );
+  assert.deepEqual(await service.register(createDto(validInput)), REGISTRATION_RESPONSE);
 });
 
 test("invalid name, email, and password are rejected", async () => {

@@ -35,7 +35,9 @@ All state-changing auth requests require an exact `Origin` matching `WEB_ORIGIN`
 
 Session records store only SHA-256 hashes of random session and CSRF tokens. Sessions expire after `SESSION_TTL_HOURS` (default 12, maximum 168 hours). Production cookies use the `__Host-` prefix, `Secure`, `HttpOnly` for the session cookie, `SameSite=Lax`, and `Path=/`.
 
-Email verification is required by default. The project does not yet send verification messages; for local development only, `AUTH_ALLOW_UNVERIFIED_LOGIN=true` permits unverified accounts when `NODE_ENV` is not `production`. This flag is ignored in production and must not be enabled there.
+Email verification is required for login, including in production. Registration stores a random single-use token as a SHA-256 hash and sends a link to `FRONTEND_URL/verify-email`; tokens expire after `EMAIL_VERIFICATION_TTL_HOURS` (default 24, maximum 168). The API accepts `POST /auth/verify-email` with `{ "token" }` and `POST /auth/resend-verification` with `{ "email" }`. Verification is limited to five requests per IP per 15 minutes; resend is limited to three per IP per 15 minutes and always returns the same generic `202` response. Resending invalidates previous links. A failed SMTP delivery does not remove the user or token; request a new link after the mail service is available. `AUTH_ALLOW_UNVERIFIED_LOGIN=true` remains a local development-only bypass and is ignored in production.
+
+Development email is captured by Mailpit. `npm run db:up` starts PostgreSQL and Mailpit; open `http://localhost:8025` to inspect messages. The SMTP service uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `SMTP_FROM`. Defaults target local Mailpit on port 1025. Configure these variables for the chosen production SMTP provider, and set `FRONTEND_URL` to the trusted HTTPS frontend URL. SMTP errors are not logged because provider errors can include message details or credentials.
 
 The reusable `@Roles(...)` metadata and `RolesGuard` enforce database-backed roles on protected routes. `/auth/me` permits every defined role; the current API has no administrative route.
 
@@ -48,6 +50,13 @@ The Nest throttler currently uses in-process storage. For a multi-instance produ
 3. Send `POST http://localhost:4000/auth/logout` with `Origin: http://localhost:3000` and `X-CSRF-Token` set to the value of the `dep_csrf` cookie. Postman sends both cookies automatically. Expect `204`; a later `/auth/me` should return `401`.
 
 Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settings. Do not copy the HttpOnly session cookie into response JSON or logs.
+
+## Postman email verification flow
+
+1. Start the development services with `npm run db:up`, then register with `POST http://localhost:4000/auth/register`, `Origin: http://localhost:3000`, and `{ "name", "email", "password" }`.
+2. Open Mailpit at `http://localhost:8025`, find the message for the registered address, and open its verification link. The frontend URL is configured by `FRONTEND_URL`; for direct API testing, copy the token from the link.
+3. Alternatively call `POST http://localhost:4000/auth/verify-email` with the same Origin, `Content-Type: application/json`, and `{ "token": "..." }`. A valid token succeeds once; replayed and expired links are rejected.
+4. To replace a link, call `POST http://localhost:4000/auth/resend-verification` with the same Origin and `{ "email": "..." }`. Expect the generic `202` response for existing and unknown addresses; inspect Mailpit for the new message. The previous link is invalidated.
 
 ## Verification
 

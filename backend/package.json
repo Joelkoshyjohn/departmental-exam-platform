@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "ts-node src/main.ts",
     "build": "prisma generate && tsc -p tsconfig.build.json",
-    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js",
+    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js",
     "test:integration": "npm run build && node --test dist/auth/auth.integration.spec.js",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
@@ -26,6 +26,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dotenv": "^18.0.10",
+    "nodemailer": "^10.6.11",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
@@ -33,6 +34,7 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "prisma": "^7.10.1",
     "ts-node": "^10.9.2",

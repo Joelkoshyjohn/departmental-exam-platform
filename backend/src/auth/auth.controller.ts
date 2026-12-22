@@ -27,6 +27,8 @@ import { RegisterDto } from "./register.dto";
 import { Roles } from "./roles.decorator";
 import { RolesGuard } from "./roles.guard";
 import { SessionGuard } from "./session.guard";
+import { VerifyEmailDto } from "./verify-email.dto";
+import { ResendVerificationDto } from "./resend-verification.dto";
 
 @Controller("auth")
 export class AuthController {
@@ -38,6 +40,22 @@ export class AuthController {
   @UseGuards(ThrottlerGuard, CsrfGuard)
   register(@Body() body: RegisterDto) {
     return this.authService.register(body);
+  }
+
+  @Post("verify-email")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  verifyEmail(@Body() body: VerifyEmailDto) {
+    return this.authService.verifyEmail(body);
+  }
+
+  @Post("resend-verification")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle({ default: { limit: 3, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  resendVerification(@Body() body: ResendVerificationDto) {
+    return this.authService.resendVerification(body);
   }
 
   @Post("login")

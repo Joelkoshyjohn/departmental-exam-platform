@@ -12,10 +12,16 @@ import {
   sessionCookieName,
 } from "./auth-cookies";
 import { PrismaService } from "../prisma/prisma.service";
+import { createHash, randomBytes } from "node:crypto";
 
 test("database-backed login, current-user, and revocable logout flow", async () => {
+  const previousSmtpPort = process.env.SMTP_PORT;
+  const previousSmtpHost = process.env.SMTP_HOST;
+  process.env.SMTP_HOST = "127.0.0.1";
+  process.env.SMTP_PORT = "1";
   const app = await createApplication();
   let userId: string | undefined;
+  const verificationUserIds: string[] = [];
 
   try {
     await app.listen(0, "127.0.0.1");
@@ -33,6 +39,120 @@ test("database-backed login, current-user, and revocable logout flow", async () 
       select: { id: true },
     });
     userId = user.id;
+
+    const verificationUser = await prisma.user.create({
+      data: {
+        name: "Verification Integration",
+        email: `verify-${randomUUID()}@example.test`,
+        passwordHash: await argon2.hash(password),
+        role: Role.CUSTOMER,
+      },
+      select: { id: true, email: true },
+    });
+    verificationUserIds.push(verificationUser.id);
+    const rawVerificationToken = randomBytes(32).toString("base64url");
+    const verificationHash = createHash("sha256").update(rawVerificationToken).digest("hex");
+    await prisma.verificationToken.create({
+      data: {
+        tokenHash: verificationHash,
+        userId: verificationUser.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const verify = await fetch(`${baseUrlFor(app)}/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+      body: JSON.stringify({ token: rawVerificationToken }),
+    });
+    assert.equal(verify.status, 200);
+    const verified = await prisma.user.findUnique({
+      where: { id: verificationUser.id },
+      select: { emailVerifiedAt: true },
+    });
+    assert.ok(verified?.emailVerifiedAt);
+    assert.equal(await prisma.verificationToken.count({ where: { userId: verificationUser.id } }), 0);
+    const replay = await fetch(`${baseUrlFor(app)}/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+      body: JSON.stringify({ token: rawVerificationToken }),
+    });
+    assert.equal(replay.status, 400);
+
+    const expiredUser = await prisma.user.create({
+      data: {
+        name: "Expired Integration",
+        email: `expired-${randomUUID()}@example.test`,
+        passwordHash: await argon2.hash(password),
+        role: Role.CUSTOMER,
+      },
+      select: { id: true },
+    });
+    verificationUserIds.push(expiredUser.id);
+    const expiredToken = randomBytes(32).toString("base64url");
+    await prisma.verificationToken.create({
+      data: {
+        tokenHash: createHash("sha256").update(expiredToken).digest("hex"),
+        userId: expiredUser.id,
+        expiresAt: new Date(Date.now() - 1_000),
+      },
+    });
+    const expired = await fetch(`${baseUrlFor(app)}/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+      body: JSON.stringify({ token: expiredToken }),
+    });
+    assert.equal(expired.status, 400);
+    const stillUnverified = await prisma.user.findUnique({
+      where: { id: expiredUser.id },
+      select: { emailVerifiedAt: true },
+    });
+    assert.equal(stillUnverified?.emailVerifiedAt, null);
+
+    const resendUser = await prisma.user.create({
+      data: {
+        name: "Resend Integration",
+        email: `resend-${randomUUID()}@example.test`,
+        passwordHash: await argon2.hash(password),
+        role: Role.CUSTOMER,
+      },
+      select: { id: true, email: true },
+    });
+    verificationUserIds.push(resendUser.id);
+    const previousHash = createHash("sha256").update(randomUUID()).digest("hex");
+    await prisma.verificationToken.create({
+      data: { tokenHash: previousHash, userId: resendUser.id, expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const resend = await fetch(`${baseUrlFor(app)}/auth/resend-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+      body: JSON.stringify({ email: resendUser.email }),
+    });
+    assert.equal(resend.status, 202);
+    assert.deepEqual(await resend.json(), {
+      message: "If the address can be verified, a verification email will be sent.",
+    });
+    const currentTokens = await prisma.verificationToken.findMany({
+      where: { userId: resendUser.id },
+      select: { tokenHash: true, expiresAt: true },
+    });
+    assert.equal(currentTokens.length, 1);
+    assert.notEqual(currentTokens[0].tokenHash, previousHash);
+    assert.ok(currentTokens[0].expiresAt.getTime() > Date.now());
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const unknown = await fetch(`${baseUrlFor(app)}/auth/resend-verification`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+        body: JSON.stringify({ email: `unknown-${attempt}@example.test` }),
+      });
+      assert.equal(unknown.status, 202);
+    }
+    const limitedResend = await fetch(`${baseUrlFor(app)}/auth/resend-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() },
+      body: JSON.stringify({ email: "unknown-last@example.test" }),
+    });
+    assert.equal(limitedResend.status, 429);
 
     const address = app.getHttpServer().address();
     assert.ok(address && typeof address === "object");
@@ -150,10 +270,24 @@ test("database-backed login, current-user, and revocable logout flow", async () 
     });
     assert.equal(rateLimited.status, 429);
   } finally {
+    if (verificationUserIds.length) {
+      const prisma = app.get(PrismaService);
+      await prisma.user.deleteMany({ where: { id: { in: verificationUserIds } } });
+    }
     if (userId) {
       const prisma = app.get(PrismaService);
       await prisma.user.delete({ where: { id: userId } });
     }
     await app.close();
+    if (previousSmtpPort === undefined) delete process.env.SMTP_PORT;
+    else process.env.SMTP_PORT = previousSmtpPort;
+    if (previousSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = previousSmtpHost;
   }
 });
+
+function baseUrlFor(app: Awaited<ReturnType<typeof createApplication>>): string {
+  const address = app.getHttpServer().address();
+  assert.ok(address && typeof address === "object");
+  return `http://127.0.0.1:${address.port}`;
+}

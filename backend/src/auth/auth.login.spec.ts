@@ -9,6 +9,7 @@ import { Reflector } from "@nestjs/core";
 import { Role } from "../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthService } from "./auth.service";
+import { EmailService } from "./email.service";
 import {
   authCookieOptions,
   csrfCookieName,
@@ -50,7 +51,7 @@ function service(
     user: { findUnique: async () => user },
     session: { create: createSession },
   } as unknown as PrismaService;
-  return new AuthService(prisma);
+  return new AuthService(prisma, { sendVerification: async () => undefined } as unknown as EmailService);
 }
 
 test("login normalizes email and creates a hashed, expiring revocable session", async () => {
