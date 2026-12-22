@@ -78,11 +78,11 @@ export class DocumentSecurityService {
     }
   }
 
-  async persistBatchDocument(file: CheckedUpload, provenance: SourceProvenanceDto, actorId: string, batchId: string) {
+  async persistBatchDocument(file: CheckedUpload, provenance: SourceProvenanceDto, actorId: string, batchId: string, sourceReference: string, officialUrl: string | null) {
     const duplicate = await this.prisma.sourceDocument.findFirst({ where: { sha256: file.sha256, importBatchId: { not: batchId } }, select: { id: true } });
     if (duplicate) throw new ConflictException({ message: "A document with this checksum already exists", sourceDocumentId: duplicate.id });
     const storageReference = await this.storage.save(file.buffer, file.extension);
-    return { storageReference, create: { originalFileName: file.originalFileName, mimeType: file.mimeType, sha256: file.sha256, storageReference, pageCount: file.pageCount, provenance: provenance.provenance, sourceOwner: provenance.sourceOwner, reproductionPermissionStatus: provenance.reproductionPermissionStatus, permissionEvidenceRef: provenance.permissionEvidenceRef, uploadedById: actorId, importBatchId: batchId } };
+    return { storageReference, create: { originalFileName: file.originalFileName, mimeType: file.mimeType, sha256: file.sha256, storageReference, pageCount: file.pageCount, metadata: officialUrl ? { officialUrl } : undefined, provenance: provenance.provenance, sourceOwner: provenance.sourceOwner, reproductionPermissionStatus: provenance.reproductionPermissionStatus, permissionEvidenceRef: provenance.permissionEvidenceRef, sourceReference, uploadedById: actorId, importBatchId: batchId } };
   }
 
   async retrieve(id: string, actor: AuthenticatedUser): Promise<{ buffer: Buffer; document: { id: string; originalFileName: string; mimeType: string; sha256: string } }> {

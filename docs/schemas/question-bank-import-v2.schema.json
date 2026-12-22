@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://departmental-exam-platform.local/schemas/question-bank-import-v2.schema.json",
+  "title": "Departmental Exam Platform question bank import v2.0 (SRS Section 08)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "exam", "paper", "scoring_policy", "source_documents", "questions"],
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "exam": {
+      "type": "object", "additionalProperties": false,
+      "required": ["category_code", "exam_code", "subject_code", "year", "session", "exam_date"],
+      "properties": {
+        "category_code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "exam_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "year": { "type": "integer", "minimum": 1900, "maximum": 2200 },
+        "session": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "exam_date": { "type": ["string", "null"], "format": "date" }
+      }
+    },
+    "paper": {
+      "type": "object", "additionalProperties": false,
+      "required": ["paper_code", "booklet_code", "additional_booklet_codes", "exam_date", "question_count", "answer_key_type", "answer_key_reference"],
+      "properties": {
+        "paper_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "booklet_code": { "type": ["string", "null"], "minLength": 1, "maxLength": 80 },
+        "additional_booklet_codes": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+        "exam_date": { "type": ["string", "null"], "format": "date" },
+        "question_count": { "type": "integer", "minimum": 1, "maximum": 2000 },
+        "answer_key_type": { "enum": ["FINAL", "PROVISIONAL", "NONE"] },
+        "answer_key_reference": { "type": ["string", "null"], "maxLength": 255 }
+      }
+    },
+    "scoring_policy": {
+      "anyOf": [
+        { "type": "null" },
+        { "type": "object", "additionalProperties": false,
+          "required": ["id", "reference", "correct_marks", "incorrect_marks", "unanswered_marks"],
+          "properties": {
+            "id": { "type": ["string", "null"], "format": "uuid" },
+            "reference": { "type": ["string", "null"], "maxLength": 255 },
+            "correct_marks": { "type": "number", "minimum": -9999, "maximum": 9999 },
+            "incorrect_marks": { "type": "number", "minimum": -9999, "maximum": 9999 },
+            "unanswered_marks": { "type": "number", "minimum": -9999, "maximum": 9999 }
+          }
+        }
+      ]
+    },
+    "source_documents": {
+      "type": "object", "additionalProperties": false,
+      "required": ["question_paper", "answer_key_uses_question_paper"],
+      "properties": {
+        "question_paper": { "$ref": "#/$defs/sourceDocument" },
+        "answer_key": { "anyOf": [{ "$ref": "#/$defs/sourceDocument" }, { "type": "null" }] },
+        "answer_key_uses_question_paper": { "type": "boolean" }
+      },
+      "allOf": [
+        { "if": { "properties": { "answer_key_uses_question_paper": { "const": false } }, "required": ["answer_key_uses_question_paper"] }, "then": { "properties": { "answer_key": { "$ref": "#/$defs/sourceDocument" } }, "required": ["answer_key"] } },
+        { "if": { "properties": { "answer_key_uses_question_paper": { "const": true } }, "required": ["answer_key_uses_question_paper"] }, "then": { "properties": { "answer_key": { "type": "null" } } } }
+      ]
+    },
+    "questions": { "type": "array", "minItems": 1, "maxItems": 2000, "items": { "$ref": "#/$defs/question" } }
+  },
+  "$defs": {
+    "sourceDocument": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reference", "provenance", "source_owner", "reproduction_permission_status"],
+      "properties": {
+        "reference": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "source_owner": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "reproduction_permission_status": { "enum": ["UNKNOWN", "CONFIRMED", "NOT_GRANTED"] },
+        "permission_evidence_ref": { "type": ["string", "null"], "maxLength": 500 },
+        "official_url": { "type": ["string", "null"], "format": "uri" }
+      }
+    },
+    "localizedOption": {
+      "type": "object", "additionalProperties": false,
+      "required": ["en", "ml"],
+      "properties": { "en": { "type": ["string", "null"], "maxLength": 12000 }, "ml": { "type": ["string", "null"], "maxLength": 12000 } }
+    },
+    "bookletMapping": {
+      "type": "object", "additionalProperties": false,
+      "required": ["booklet_code", "option_order", "official_answer", "answer_key_source_page"],
+      "properties": {
+        "booklet_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "option_order": { "type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true, "items": { "enum": ["A", "B", "C", "D"] } },
+        "official_answer": { "enum": ["A", "B", "C", "D", null] },
+        "answer_key_source_page": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "ruleReference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reference", "effective_date", "source_document_reference"],
+      "properties": {
+        "reference": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "effective_date": { "type": ["string", "null"], "format": "date" },
+        "source_document_reference": { "type": ["string", "null"], "maxLength": 120 }
+      }
+    },
+    "question": {
+      "type": "object", "additionalProperties": false,
+      "required": ["number", "original_language", "question_en", "question_ml", "options", "option_order", "official_answer", "status", "explanation_en", "explanation_ml", "topics", "question_source_page", "answer_key_source_page", "source_document_reference", "official_source_url", "rule_references", "booklet_mappings", "asset_references"],
+      "properties": {
+        "number": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "original_language": { "enum": ["en", "ml"] },
+        "question_en": { "type": ["string", "null"], "maxLength": 30000 },
+        "question_ml": { "type": ["string", "null"], "maxLength": 30000 },
+        "options": {
+          "type": "object", "additionalProperties": false, "required": ["A", "B", "C", "D"],
+          "properties": { "A": { "$ref": "#/$defs/localizedOption" }, "B": { "$ref": "#/$defs/localizedOption" }, "C": { "$ref": "#/$defs/localizedOption" }, "D": { "$ref": "#/$defs/localizedOption" } }
+        },
+        "option_order": { "type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true, "items": { "enum": ["A", "B", "C", "D"] } },
+        "official_answer": { "enum": ["A", "B", "C", "D", null] },
+        "status": { "enum": ["ACTIVE", "DELETED", "UNRESOLVED"] },
+        "unresolved_reason": { "type": ["string", "null"], "maxLength": 2000 },
+        "explanation_en": { "type": ["string", "null"], "maxLength": 30000 },
+        "explanation_ml": { "type": ["string", "null"], "maxLength": 30000 },
+        "topics": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+        "question_source_page": { "type": "integer", "minimum": 1 },
+        "answer_key_source_page": { "type": ["integer", "null"], "minimum": 1 },
+        "source_document_reference": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "official_source_url": { "type": ["string", "null"], "format": "uri" },
+        "rule_references": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/ruleReference" } },
+        "booklet_mappings": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/bookletMapping" } },
+        "asset_references": { "type": "array", "maxItems": 50, "items": { "type": "object", "additionalProperties": false, "required": ["source_document_id", "page"], "properties": { "source_document_id": { "type": "string", "format": "uuid" }, "page": { "type": "integer", "minimum": 1 } } } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "ACTIVE" } }, "required": ["status"] },
+          "then": {
+            "properties": { "official_answer": { "enum": ["A", "B", "C", "D"] } },
+            "anyOf": [
+              { "properties": { "question_en": { "type": "string", "minLength": 1 } } },
+              { "properties": { "question_ml": { "type": "string", "minLength": 1 } } }
+            ]
+          }
+        },
+        { "if": { "properties": { "status": { "enum": ["DELETED", "UNRESOLVED"] } }, "required": ["status"] }, "then": { "properties": { "official_answer": { "const": null }, "unresolved_reason": { "type": ["string", "null"] } }, "required": ["unresolved_reason"] } }
+      ]
+    }
+  }
+}

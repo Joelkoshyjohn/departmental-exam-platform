@@ -51,7 +51,7 @@ export class QuestionBankImportController {
     response.send(result.buffer);
   }
 
-  @Get("imports/schema") schema() { return { schemaVersion: 1, schema: this.imports.schema() }; }
+  @Get("imports/schema") schema() { return this.imports.schema(); }
   @Get("imports") list(@Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("search") search?: string) { return this.imports.list(numberQuery(page, 1, 100_000), numberQuery(pageSize, 25, 100), search); }
   @Get("imports/:id") get(@Param("id", ParseUUIDPipe) id: string) { return this.imports.get(id); }
   @Get("imports/:id/questions") questions(@Param("id", ParseUUIDPipe) id: string, @Query("page") page?: string, @Query("pageSize") pageSize?: string) { return this.imports.questions(id, numberQuery(page, 1, 100_000), numberQuery(pageSize, 25, 100)); }

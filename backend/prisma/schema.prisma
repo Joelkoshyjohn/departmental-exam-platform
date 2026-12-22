@@ -57,6 +57,24 @@ enum ReproductionPermissionStatus {
   NOT_GRANTED
 }
 
+enum AnswerKeyType {
+  FINAL
+  PROVISIONAL
+  NONE
+}
+
+enum ContentLanguage {
+  EN
+  ML
+}
+
+enum QuestionReviewStatus {
+  UNREVIEWED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+}
+
 model User {
   id                        String                 @id @default(uuid()) @db.Uuid
   name                      String
@@ -84,6 +102,7 @@ model User {
   createdQuestions          Question[]             @relation("QuestionCreatedBy")
   uploadedDocuments         SourceDocument[]       @relation("SourceDocumentUploader")
   questionImportBatches     ImportBatch[]          @relation("QuestionImportCreatedBy")
+  reviewedQuestionVersions  QuestionVersion[]      @relation("QuestionVersionReviewer")
 }
 
 model Session {
@@ -257,6 +276,7 @@ model SourceDocument {
   sourceOwner                  String?                      @db.VarChar(500)
   reproductionPermissionStatus ReproductionPermissionStatus @default(UNKNOWN)
   permissionEvidenceRef        String?                      @db.VarChar(500)
+  sourceReference              String?                      @db.VarChar(120)
   uploadedById                 String?                      @db.Uuid
   importBatchId                String?                      @db.Uuid
   uploadedBy                   User?                        @relation("SourceDocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
@@ -265,6 +285,8 @@ model SourceDocument {
   papers                       ExaminationPaper[]           @relation("PaperSource")
   answerKeys                   ExaminationPaper[]           @relation("PaperAnswerKeySource")
   questionVersions             QuestionVersion[]
+
+  @@unique([importBatchId, sourceReference])
 }
 
 model ExaminationPaper {
@@ -273,8 +295,9 @@ model ExaminationPaper {
   paperYear                 Int
   session                   String              @db.VarChar(80)
   paperCode                 String              @db.VarChar(80)
-  bookletCode               String              @db.VarChar(80)
+  bookletCode               String?             @db.VarChar(80)
   examDate                  DateTime?           @db.Date
+  answerKeyType             AnswerKeyType?
   sourceDocumentId          String?             @db.Uuid
   answerKeyDocumentId       String?             @db.Uuid
   officialAnswerKeyRef      String?             @db.VarChar(255)
@@ -351,8 +374,17 @@ model QuestionVersion {
   questionTextMl         String?                  @db.Text
   explanation            String?                  @db.Text
   explanationMl          String?                  @db.Text
+  originalLanguage       ContentLanguage?
   assets                 Json?
   ruleReferences         Json?
+  ruleEvidence           Json?
+  reviewEvidence         Json?
+  reviewStatus           QuestionReviewStatus     @default(UNREVIEWED)
+  sourceVerifiedAt       DateTime?
+  answerVerifiedAt       DateTime?
+  translationVerifiedAt  DateTime?
+  reviewedAt             DateTime?
+  reviewedById           String?                  @db.Uuid
   correctOptionKey       String?                  @db.VarChar(1)
   unresolvedReason       String?                  @db.Text
   sourceDocumentId       String?                  @db.Uuid
@@ -364,6 +396,7 @@ model QuestionVersion {
   updatedAt              DateTime                 @updatedAt
   question               Question                 @relation(fields: [questionId], references: [id], onDelete: Restrict)
   sourceDocument         SourceDocument?          @relation(fields: [sourceDocumentId], references: [id], onDelete: Restrict)
+  reviewedBy             User?                    @relation("QuestionVersionReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
   options                AnswerOption[]
   bookletMappings        BookletQuestionMapping[]
 

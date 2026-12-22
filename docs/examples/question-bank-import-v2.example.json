@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "exam": {
+    "category_code": "KSR_HIGHER",
+    "exam_code": "SYNTHETIC-KSR-HIGHER",
+    "subject_code": "GENERAL",
+    "year": 2025,
+    "session": "Main",
+    "exam_date": null
+  },
+  "paper": {
+    "paper_code": "SYNTHETIC-PAPER-2",
+    "booklet_code": "A",
+    "additional_booklet_codes": ["B"],
+    "exam_date": null,
+    "question_count": 1,
+    "answer_key_type": "FINAL",
+    "answer_key_reference": "Synthetic final key"
+  },
+  "scoring_policy": {
+    "id": null,
+    "reference": "SYNTHETIC-POLICY-1",
+    "correct_marks": 1,
+    "incorrect_marks": -0.25,
+    "unanswered_marks": 0
+  },
+  "source_documents": {
+    "question_paper": {
+      "reference": "question-paper",
+      "provenance": "Synthetic fixture created for API documentation",
+      "source_owner": "Departmental Exam Platform test team",
+      "reproduction_permission_status": "CONFIRMED",
+      "permission_evidence_ref": "synthetic-fixture",
+      "official_url": null
+    },
+    "answer_key": {
+      "reference": "answer-key",
+      "provenance": "Synthetic final answer-key fixture",
+      "source_owner": "Departmental Exam Platform test team",
+      "reproduction_permission_status": "CONFIRMED",
+      "permission_evidence_ref": "synthetic-fixture",
+      "official_url": null
+    },
+    "answer_key_uses_question_paper": false
+  },
+  "questions": [
+    {
+      "number": "1",
+      "original_language": "ml",
+      "question_en": "Which word means a written rule?",
+      "question_ml": "എഴുതിയ നിയമം എന്നർത്ഥമുള്ള വാക്ക് ഏത്?",
+      "options": {
+        "A": { "en": "Rule", "ml": "നിയമം" },
+        "B": { "en": "River", "ml": "നദി" },
+        "C": { "en": "Cloud", "ml": "മേഘം" },
+        "D": { "en": "Stone", "ml": "കല്ല്" }
+      },
+      "option_order": ["C", "A", "D", "B"],
+      "official_answer": "A",
+      "status": "ACTIVE",
+      "explanation_en": "Synthetic example only.",
+      "explanation_ml": "സിന്തറ്റിക് മാതൃക മാത്രം.",
+      "topics": [],
+      "question_source_page": 1,
+      "answer_key_source_page": 1,
+      "source_document_reference": "question-paper",
+      "official_source_url": null,
+      "rule_references": [
+        { "reference": "SYNTHETIC-RULE-REF", "effective_date": "2025-01-01", "source_document_reference": null }
+      ],
+      "booklet_mappings": [
+        { "booklet_code": "A", "option_order": ["C", "A", "D", "B"], "official_answer": "A", "answer_key_source_page": 1 },
+        { "booklet_code": "B", "option_order": ["B", "D", "A", "C"], "official_answer": "C", "answer_key_source_page": 1 }
+      ],
+      "asset_references": []
+    }
+  ]
+}

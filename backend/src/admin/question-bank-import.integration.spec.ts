@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer, Server } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -64,7 +64,10 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
     const separateQuestionPdf = await PDFDocument.create(); separateQuestionPdf.addPage([301, 401]);
     const separateAnswerPdf = await PDFDocument.create(); separateAnswerPdf.addPage([302, 402]);
     const separateForm = new FormData();
-    separateForm.append("manifest", new Blob([JSON.stringify(manifest(exam.code, "SYNTHETIC-PAPER-2", false))], { type: "application/json" }), "separate-manifest.json");
+    const v2 = JSON.parse(await readFile(join(process.cwd(), "..", "docs", "examples", "question-bank-import-v2.example.json"), "utf8")) as Record<string, any>;
+    v2.exam.exam_code = exam.code;
+    v2.paper.paper_code = "SYNTHETIC-PAPER-2";
+    separateForm.append("manifest", new Blob([JSON.stringify(v2)], { type: "application/json" }), "separate-manifest.json");
     separateForm.append("questionPaper", new Blob([Uint8Array.from(await separateQuestionPdf.save()).buffer as ArrayBuffer], { type: "application/pdf" }), "separate-paper.pdf");
     separateForm.append("answerKey", new Blob([Uint8Array.from(await separateAnswerPdf.save()).buffer as ArrayBuffer], { type: "application/pdf" }), "separate-answer.pdf");
     const separateResponse = await fetch(`${base}/imports`, { method: "POST", headers: { ...credentials, "Idempotency-Key": `test-${randomUUID()}` }, body: separateForm });
@@ -73,6 +76,20 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
     assert.equal(separateResult.status, "IMPORTED");
     created.batchIds.push(separateResult.id); created.paperIds.push(separateResult.paperId);
     assert.equal(await prisma.sourceDocument.count({ where: { importBatchId: separateResult.id, mimeType: "application/pdf" } }), 2);
+    const v2Paper = await prisma.examinationPaper.findUniqueOrThrow({ where: { id: separateResult.paperId }, include: { scoringPolicy: true } });
+    assert.equal(v2Paper.answerKeyType, "FINAL");
+    assert.equal(v2Paper.scoringPolicy?.policyReference, v2.scoring_policy.reference);
+    assert.equal(Number(v2Paper.scoringPolicy?.incorrectMarks), v2.scoring_policy.incorrect_marks);
+    const v2Question = await prisma.question.findFirstOrThrow({ where: { importBatchId: separateResult.id }, include: { versions: { include: { options: { orderBy: { originalOrder: "asc" } }, bookletMappings: true } } } });
+    const v2Version = v2Question.versions[0];
+    assert.equal(v2Version.originalLanguage, "ML");
+    assert.equal(v2Version.reviewStatus, "UNREVIEWED");
+    assert.equal(v2Version.reviewedById, null);
+    assert.equal(v2Version.sourceVerifiedAt, null);
+    assert.equal(v2Version.answerVerifiedAt, null);
+    assert.deepEqual(v2Version.options.map((option) => option.optionKey), v2.questions[0].option_order);
+    assert.deepEqual(v2Version.bookletMappings.map((mapping) => mapping.optionOrder), v2.questions[0].booklet_mappings.map((mapping: any) => mapping.option_order));
+    assert.equal((v2Version.ruleEvidence as any[])[0].effectiveDate, v2.questions[0].rule_references[0].effective_date);
   } finally {
     const prisma = app.get(PrismaService);
     for (const [index, batchId] of created.batchIds.entries()) {
@@ -82,7 +99,7 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
       await prisma.question.deleteMany({ where: { importBatchId: batchId } });
       await prisma.importBatch.update({ where: { id: batchId }, data: { paperId: null } });
       const paperId = created.paperIds[index];
-      if (paperId) { await prisma.bookletQuestionMapping.deleteMany({ where: { paperBooklet: { paperId } } }); await prisma.paperBooklet.deleteMany({ where: { paperId } }); await prisma.examinationPaper.delete({ where: { id: paperId } }).catch(() => undefined); }
+      if (paperId) { await prisma.bookletQuestionMapping.deleteMany({ where: { paperBooklet: { paperId } } }); await prisma.paperBooklet.deleteMany({ where: { paperId } }); await prisma.paperScoringPolicy.deleteMany({ where: { paperId } }); await prisma.examinationPaper.update({ where: { id: paperId }, data: { sourceDocumentId: null, answerKeyDocumentId: null } }).catch(() => undefined); await prisma.examinationPaper.delete({ where: { id: paperId } }).catch(() => undefined); }
       await prisma.sourceDocument.deleteMany({ where: { importBatchId: batchId } });
       await prisma.importBatch.delete({ where: { id: batchId } });
     }

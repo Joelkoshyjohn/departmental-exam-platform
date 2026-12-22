@@ -4,13 +4,13 @@ import { ImportBatchStatus, QuestionLifecycle, QuestionSourceDisposition } from 
 import { AuthenticatedUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma/prisma.service";
 import { CheckedUpload, DocumentSecurityService } from "./document-security.service";
-import { ImportManifestV1, QUESTION_BANK_IMPORT_SCHEMA, validateQuestionBankImportV1 } from "./question-bank-import.contract";
+import { ImportManifestV1, NormalizedImport, normalizeQuestionBankImport, QUESTION_BANK_IMPORT_SCHEMA, QUESTION_BANK_IMPORT_SCHEMA_V2 } from "./question-bank-import.contract";
 import { SourceProvenanceDto } from "./question-bank-import.dto";
 
 @Injectable()
 export class QuestionBankImportService {
   constructor(private readonly prisma: PrismaService, private readonly documents: DocumentSecurityService) {}
-  schema() { return QUESTION_BANK_IMPORT_SCHEMA; }
+  schema() { return { schemaVersion: 1, schema: QUESTION_BANK_IMPORT_SCHEMA, additionalSchemas: { "2.0": QUESTION_BANK_IMPORT_SCHEMA_V2 } }; }
 
   async inspectInputs(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf?: Express.Multer.File) {
     const [json, question, answer] = await Promise.all([
@@ -21,39 +21,39 @@ export class QuestionBankImportService {
     let manifest: unknown;
     try { manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json.buffer)); }
     catch { throw new UnprocessableEntityException("Manifest is not valid UTF-8 JSON"); }
-    if (!validateQuestionBankImportV1(manifest)) throw new UnprocessableEntityException({ message: "Manifest does not match the supported import schema", errors: validateQuestionBankImportV1.errors?.map(({ instancePath, keyword }) => ({ instancePath, keyword })) });
-    const data = manifest as unknown as ImportManifestV1;
-    const errors = [...this.validateManifest(data, question.pageCount!, answer?.pageCount ?? undefined), ...await this.validateRelationships(data)];
-    return { manifest: data, json, question, answer, errors };
+    const normalized = normalizeQuestionBankImport(manifest);
+    if (!normalized) throw new UnprocessableEntityException("Manifest does not match supported integer version 1 or schema version 2.0");
+    const errors = [...this.validateManifest(normalized.manifest, question.pageCount!, answer?.pageCount ?? undefined, normalized), ...await this.validateRelationships(normalized.manifest, normalized)];
+    return { ...normalized, json, question, answer, errors };
   }
 
   async preview(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf?: Express.Multer.File) {
     const input = await this.inspectInputs(manifestFile, questionPdf, answerPdf);
-    return { valid: input.errors.length === 0, questionCount: input.manifest.questions.length, paper: input.manifest.paper, errors: input.errors, duplicateQuestionNumbers: await this.findDuplicateNumbers(input.manifest), similarQuestionSuggestions: await this.similarSuggestions(input.manifest) };
+    return { valid: input.errors.length === 0, schemaVersion: input.schemaVersion, questionCount: input.manifest.questions.length, paper: input.manifest.paper, errors: input.errors, duplicateQuestionNumbers: await this.findDuplicateNumbers(input.manifest), similarQuestionSuggestions: await this.similarSuggestions(input.manifest) };
   }
 
   async create(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf: Express.Multer.File | undefined, idempotencyKey: string, actor: AuthenticatedUser) {
     if (!/^[\w.:-]{8,200}$/.test(idempotencyKey)) throw new BadRequestException("A valid Idempotency-Key header is required");
     const input = await this.inspectInputs(manifestFile, questionPdf, answerPdf);
-    const fingerprint = createHash("sha256").update(JSON.stringify(input.manifest)).update(input.json.sha256).update(input.question.sha256).update(input.answer?.sha256 ?? "").digest("hex");
+    const fingerprint = createHash("sha256").update(JSON.stringify(input.rawManifest)).update(input.json.sha256).update(input.question.sha256).update(input.answer?.sha256 ?? "").digest("hex");
     const prior = await this.prisma.importBatch.findFirst({ where: { OR: [{ requestFingerprint: fingerprint }, { idempotencyKey }] } });
     if (prior) {
       if (prior.requestFingerprint !== fingerprint) throw new ConflictException("Idempotency key was already used for a different import");
       return prior;
     }
-    if (input.errors.length) return this.prisma.importBatch.create({ data: { status: ImportBatchStatus.VALIDATION_FAILED, schemaVersion: 1, requestFingerprint: fingerprint, idempotencyKey, manifest: input.manifest as never, questionCount: input.manifest.questions.length, validationErrors: input.errors as never, createdById: actor.id } });
+    if (input.errors.length) return this.prisma.importBatch.create({ data: { status: ImportBatchStatus.VALIDATION_FAILED, schemaVersion: input.schemaVersion, requestFingerprint: fingerprint, idempotencyKey, manifest: input.rawManifest as never, questionCount: input.manifest.questions.length, validationErrors: input.errors as never, createdById: actor.id } });
 
     const paperMeta = await this.resolvePaper(input.manifest);
     const saved: string[] = [];
     let batchId: string | undefined;
     let documentsPersisted = false;
     try {
-      const batch = await this.prisma.importBatch.create({ data: { status: ImportBatchStatus.PROCESSING, schemaVersion: 1, requestFingerprint: fingerprint, idempotencyKey, manifest: input.manifest as never, questionCount: input.manifest.questions.length, createdById: actor.id } });
+      const batch = await this.prisma.importBatch.create({ data: { status: ImportBatchStatus.PROCESSING, schemaVersion: input.schemaVersion, requestFingerprint: fingerprint, idempotencyKey, manifest: input.rawManifest as never, questionCount: input.manifest.questions.length, createdById: actor.id } });
       batchId = batch.id;
-      const questionDoc = await this.documents.persistBatchDocument(input.question, cleanProvenance(input.manifest.sourceDocuments.questionPaper), actor.id, batch.id); saved.push(questionDoc.storageReference);
-      const answerDoc = input.answer && input.manifest.sourceDocuments.answerKey ? await this.documents.persistBatchDocument(input.answer, cleanProvenance(input.manifest.sourceDocuments.answerKey), actor.id, batch.id) : undefined;
+      const questionDoc = await this.documents.persistBatchDocument(input.question, cleanProvenance(input.manifest.sourceDocuments.questionPaper), actor.id, batch.id, input.sourceReferences.questionPaper, input.sourceDocumentUrls.questionPaper); saved.push(questionDoc.storageReference);
+      const answerDoc = input.answer && input.manifest.sourceDocuments.answerKey ? await this.documents.persistBatchDocument(input.answer, cleanProvenance(input.manifest.sourceDocuments.answerKey), actor.id, batch.id, input.sourceReferences.answerKey!, input.sourceDocumentUrls.answerKey) : undefined;
       if (answerDoc) saved.push(answerDoc.storageReference);
-      const jsonDoc = await this.documents.persistBatchDocument(input.json, cleanProvenance(input.manifest.sourceDocuments.questionPaper), actor.id, batch.id); saved.push(jsonDoc.storageReference);
+      const jsonDoc = await this.documents.persistBatchDocument(input.json, cleanProvenance(input.manifest.sourceDocuments.questionPaper), actor.id, batch.id, input.sourceReferences.manifest, null); saved.push(jsonDoc.storageReference);
       const docs = await this.prisma.$transaction(async (tx) => {
         const qd = await tx.sourceDocument.create({ data: questionDoc.create });
         const ad = answerDoc ? await tx.sourceDocument.create({ data: answerDoc.create }) : qd;
@@ -61,7 +61,7 @@ export class QuestionBankImportService {
         return { qd, ad, jd };
       });
       documentsPersisted = true;
-      const imported = await this.importQuestions(input.manifest, paperMeta.subjectId, actor.id, batch.id, docs.qd.id, docs.ad.id);
+      const imported = await this.importQuestions(input.manifest, input, paperMeta.subjectId, actor.id, batch.id, docs.qd.id, docs.ad.id);
       return await this.prisma.importBatch.update({ where: { id: batch.id }, data: { status: ImportBatchStatus.IMPORTED, paperId: imported.paperId }, include: { documents: { select: { id: true, originalFileName: true, mimeType: true, sha256: true } }, _count: { select: { questions: true } } } });
     } catch (error) {
       if ((error as { code?: string })?.code === "P2002") {
@@ -100,28 +100,36 @@ export class QuestionBankImportService {
     if (!batch) throw new NotFoundException("Import batch not found");
     if (batch.status === ImportBatchStatus.IMPORTED) return batch;
     if (batch.status !== ImportBatchStatus.FAILED) throw new ConflictException("Only failed batches can be retried");
-    const manifest = batch.manifest as unknown as ImportManifestV1;
+    const normalized = normalizeQuestionBankImport(batch.manifest);
+    if (!normalized) throw new ConflictException("Stored import manifest is not supported");
+    const manifest = normalized.manifest;
     const pdfs = batch.documents.filter((d) => d.mimeType === "application/pdf");
-    const json = batch.documents.find((d) => d.mimeType === "application/json");
-    const qdoc = pdfs[0];
-    const adoc = manifest.sourceDocuments.answerKeyUsesQuestionPaper ? qdoc : pdfs[1];
+    const json = batch.documents.find((d) => d.sourceReference === normalized.sourceReferences.manifest) ?? batch.documents.find((d) => d.mimeType === "application/json");
+    const qdoc = pdfs.find((d) => d.sourceReference === normalized.sourceReferences.questionPaper) ?? pdfs[0];
+    const adoc = manifest.sourceDocuments.answerKeyUsesQuestionPaper ? qdoc : pdfs.find((d) => d.sourceReference === normalized.sourceReferences.answerKey) ?? pdfs[1];
     if (!qdoc || !adoc || !json) throw new ConflictException("This failed batch does not have a complete source set for retry");
     const qChecked = await this.documents.inspectStored(qdoc, "pdf");
     const aChecked = manifest.sourceDocuments.answerKeyUsesQuestionPaper ? undefined : await this.documents.inspectStored(adoc, "pdf");
     await this.documents.inspectStored(json, "json");
-    const retryErrors = [...this.validateManifest(manifest, qChecked.pageCount ?? 0, aChecked?.pageCount ?? undefined), ...await this.validateRelationships(manifest)];
+    const retryErrors = [...this.validateManifest(manifest, qChecked.pageCount ?? 0, aChecked?.pageCount ?? undefined, normalized), ...await this.validateRelationships(manifest, normalized)];
     if (retryErrors.length) throw new UnprocessableEntityException({ message: "Stored batch no longer passes validation", errors: retryErrors });
     const { subjectId } = await this.resolvePaper(manifest);
-    await this.importQuestions(manifest, subjectId, actor.id, batch.id, qdoc.id, adoc.id);
+    await this.importQuestions(manifest, normalized, subjectId, actor.id, batch.id, qdoc.id, adoc.id);
     return this.prisma.importBatch.update({ where: { id }, data: { status: ImportBatchStatus.IMPORTED, retryCount: { increment: 1 }, failureCode: null } });
   }
 
-  private validateManifest(m: ImportManifestV1, questionPages: number, answerPages?: number): string[] {
+  private validateManifest(m: ImportManifestV1, questionPages: number, answerPages?: number, normalized?: NormalizedImport): string[] {
     const errors: string[] = [];
     if (m.paper.questionCount !== m.questions.length) errors.push("paper.questionCount does not equal questions.length");
     if (m.questions.length > maxQuestions()) errors.push("Question count exceeds configured limit");
     if (!m.sourceDocuments.answerKeyUsesQuestionPaper && !answerPages) errors.push("Separate answer key PDF is required");
     if (m.sourceDocuments.answerKeyUsesQuestionPaper && answerPages) errors.push("Do not upload answerKey when answerKeyUsesQuestionPaper is true");
+    if (normalized?.answerKeyType === "NONE" && m.questions.some((q) => q.state === "ACTIVE" || q.correctAnswer !== null)) errors.push("A paper without an answer key must not import scored answers");
+    const questionRef = normalized?.sourceReferences.questionPaper;
+    const answerRef = normalized?.sourceReferences.answerKey;
+    if (m.questions.some((q) => normalized?.questionMetadata[q.originalQuestionNumber]?.sourceDocumentReference !== questionRef)) errors.push("Question source document references must point to the uploaded question-paper document");
+    if (normalized?.schemaVersion === 2 && m.exam.examDate && (normalized.rawManifest as { paper: { exam_date: string | null } }).paper.exam_date && m.exam.examDate !== (normalized.rawManifest as { paper: { exam_date: string | null } }).paper.exam_date) errors.push("Exam date must match between exam and paper metadata");
+    const configuredBooklets = new Set([m.paper.bookletCode, ...(m.paper.additionalBookletCodes ?? [])].filter((code): code is string => Boolean(code)));
     const numbers = new Set<string>();
     for (const q of m.questions) {
       if (numbers.has(q.originalQuestionNumber)) errors.push(`Duplicate question number ${q.originalQuestionNumber}`); numbers.add(q.originalQuestionNumber);
@@ -130,6 +138,19 @@ export class QuestionBankImportService {
       if (q.state === "ACTIVE" && !q.correctAnswer) errors.push(`Active question ${q.originalQuestionNumber} requires the supplied official answer`);
       if (q.state !== "ACTIVE" && q.correctAnswer) errors.push(`Deleted or unresolved question ${q.originalQuestionNumber} cannot have a correct answer`);
       if (q.state === "ACTIVE" && !q.questionText.en && !q.questionText.ml) errors.push(`Active question ${q.originalQuestionNumber} requires text`);
+      const questionMeta = normalized?.questionMetadata[q.originalQuestionNumber];
+      if (questionMeta?.ruleEvidence.some((rule) => rule.sourceDocumentReference && ![questionRef, answerRef].includes(rule.sourceDocumentReference))) errors.push(`Question ${q.originalQuestionNumber} has an unknown rule source document reference`);
+      if (questionMeta?.bookletMappings) {
+        const mappedCodes = questionMeta.bookletMappings.map((mapping) => mapping.bookletCode);
+        if (new Set(mappedCodes).size !== mappedCodes.length || mappedCodes.some((code) => !configuredBooklets.has(code))) errors.push(`Question ${q.originalQuestionNumber} has duplicate or unconfigured booklet mappings`);
+        for (const mapping of questionMeta.bookletMappings) {
+          if (mapping.optionOrder.length !== 4 || new Set(mapping.optionOrder).size !== 4 || mapping.optionOrder.some((key) => !["A", "B", "C", "D"].includes(key))) errors.push(`Question ${q.originalQuestionNumber} has invalid option order for booklet ${mapping.bookletCode}`);
+          const maxPage = m.sourceDocuments.answerKeyUsesQuestionPaper ? questionPages : answerPages ?? 0;
+          if (mapping.answerKeyPage !== null && mapping.answerKeyPage > maxPage) errors.push(`Question ${q.originalQuestionNumber} has an answer-key page outside booklet ${mapping.bookletCode}'s source`);
+          if (mapping.officialCorrectOptionKey && !["A", "B", "C", "D"].includes(mapping.officialCorrectOptionKey)) errors.push(`Question ${q.originalQuestionNumber} has an invalid official answer for booklet ${mapping.bookletCode}`);
+        }
+        if (configuredBooklets.size && mappedCodes.length !== configuredBooklets.size) errors.push(`Question ${q.originalQuestionNumber} needs a mapping for every configured booklet`);
+      }
     }
     return errors;
   }
@@ -153,7 +174,7 @@ export class QuestionBankImportService {
     if (!subject) throw new BadRequestException("Subject does not exist or is archived");
     return { subjectId: subject.id };
   }
-  private async validateRelationships(m: ImportManifestV1): Promise<string[]> {
+  private async validateRelationships(m: ImportManifestV1, normalized?: NormalizedImport): Promise<string[]> {
     const errors: string[] = [];
     if (m.sourceDocuments.questionPaper.reproductionPermissionStatus === "NOT_GRANTED" || m.sourceDocuments.answerKey?.reproductionPermissionStatus === "NOT_GRANTED") errors.push("A source document marked NOT_GRANTED cannot be imported");
     const exam = await this.prisma.exam.findFirst({ where: { archivedAt: null, code: m.exam.examCode, category: { archivedAt: null, code: m.exam.categoryCode } }, select: { id: true } });
@@ -165,11 +186,22 @@ export class QuestionBankImportService {
       const found = new Set(topics.map((topic) => topic.code));
       for (const code of codes) if (!found.has(code)) errors.push(`Unknown or archived topic code: ${code}`);
     }
-    const existingPaper = await this.prisma.examinationPaper.findFirst({ where: { subjectId: subject.id, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode }, select: { id: true, bookletCode: true } });
+    const existingPaper = await this.prisma.examinationPaper.findFirst({ where: { subjectId: subject.id, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode }, select: { id: true, bookletCode: true, answerKeyType: true, scoringPolicy: true } });
     if (existingPaper) {
       if (existingPaper.bookletCode !== m.paper.bookletCode) errors.push("Existing paper bookletCode does not match the manifest");
+      if (normalized?.answerKeyType && existingPaper.answerKeyType && normalized.answerKeyType !== existingPaper.answerKeyType) errors.push("Existing paper answer-key type does not match the manifest");
+      if (normalized?.scoringPolicy) {
+        const supplied = normalized.scoringPolicy;
+        const configured = existingPaper.scoringPolicy;
+        if (configured && (supplied.id && supplied.id !== configured.id || supplied.reference !== configured.policyReference || supplied.correctMarks !== Number(configured.correctMarks) || supplied.incorrectMarks !== Number(configured.incorrectMarks) || supplied.unansweredMarks !== Number(configured.unansweredMarks))) errors.push("Existing paper scoring policy does not match the manifest");
+        if (!configured && supplied.id) errors.push("Scoring policy ID does not identify a policy already attached to this paper");
+      }
       const duplicates = await this.prisma.question.findMany({ where: { paperId: existingPaper.id, originalQuestionNumber: { in: m.questions.map((question) => question.originalQuestionNumber) } }, select: { originalQuestionNumber: true } });
       for (const duplicate of duplicates) errors.push(`Question ${duplicate.originalQuestionNumber} already exists on this paper`);
+    }
+    if (normalized?.schemaVersion === 2) {
+      const sourceRefs = [normalized.sourceReferences.questionPaper, normalized.sourceReferences.answerKey].filter((ref): ref is string => Boolean(ref));
+      if (new Set(sourceRefs).size !== sourceRefs.length) errors.push("Question-paper and answer-key document references must be distinct");
     }
     const refs = [...new Set(m.questions.flatMap((question) => question.assetReferences.map((asset) => asset.sourceDocumentId)))];
     if (refs.length) {
@@ -183,21 +215,36 @@ export class QuestionBankImportService {
     return errors;
   }
 
-  private async importQuestions(m: ImportManifestV1, subjectId: string, actorId: string, batchId: string, sourceDocumentId: string, answerDocumentId: string) {
+  private async importQuestions(m: ImportManifestV1, normalized: NormalizedImport, subjectId: string, actorId: string, batchId: string, sourceDocumentId: string, answerDocumentId: string) {
     return this.prisma.$transaction(async (tx) => {
-      const paper = await tx.examinationPaper.upsert({ where: { subjectId_paperYear_session_paperCode: { subjectId, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode } }, create: { subjectId, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode, bookletCode: m.paper.bookletCode, examDate: m.exam.examDate ? new Date(`${m.exam.examDate}T00:00:00.000Z`) : null, sourceDocumentId, answerKeyDocumentId: m.sourceDocuments.answerKeyUsesQuestionPaper ? sourceDocumentId : answerDocumentId, officialAnswerKeyRef: m.paper.answerKeyReference, scoringPolicyReference: m.paper.scoringPolicyReference, createdById: actorId }, update: {} });
-      const codes = [...new Set([m.paper.bookletCode, ...(m.paper.additionalBookletCodes ?? [])])];
+      const paper = await tx.examinationPaper.upsert({ where: { subjectId_paperYear_session_paperCode: { subjectId, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode } }, create: { subjectId, paperYear: m.exam.year, session: m.exam.session, paperCode: m.paper.paperCode, bookletCode: m.paper.bookletCode || null, examDate: m.exam.examDate ? new Date(`${m.exam.examDate}T00:00:00.000Z`) : null, answerKeyType: normalized.answerKeyType, sourceDocumentId, answerKeyDocumentId: m.sourceDocuments.answerKeyUsesQuestionPaper ? sourceDocumentId : answerDocumentId, officialAnswerKeyRef: m.paper.answerKeyReference, scoringPolicyReference: m.paper.scoringPolicyReference, createdById: actorId }, update: {} });
+      const codes = [...new Set([m.paper.bookletCode, ...(m.paper.additionalBookletCodes ?? [])].filter((code): code is string => Boolean(code)))];
       const booklets = await Promise.all(codes.map((code) => tx.paperBooklet.upsert({ where: { paperId_code: { paperId: paper.id, code } }, create: { paperId: paper.id, code }, update: {} })));
+      if (normalized.scoringPolicy) {
+        const policy = normalized.scoringPolicy;
+        const existing = await tx.paperScoringPolicy.findUnique({ where: { paperId: paper.id } });
+        if (existing) {
+          if (policy.id && existing.id !== policy.id || existing.policyReference !== policy.reference || Number(existing.correctMarks) !== policy.correctMarks || Number(existing.incorrectMarks) !== policy.incorrectMarks || Number(existing.unansweredMarks) !== policy.unansweredMarks) throw new ConflictException("The supplied scoring policy does not match the existing paper policy");
+        } else {
+          await tx.paperScoringPolicy.create({ data: { ...(policy.id ? { id: policy.id } : {}), paperId: paper.id, correctMarks: policy.correctMarks, incorrectMarks: policy.incorrectMarks, unansweredMarks: policy.unansweredMarks, policyReference: policy.reference } });
+        }
+      }
       for (const q of m.questions) {
+        const questionMeta = normalized.questionMetadata[q.originalQuestionNumber];
         const question = await tx.question.create({ data: { paperId: paper.id, originalQuestionNumber: q.originalQuestionNumber, lifecycle: QuestionLifecycle.DRAFT, sourceDisposition: QuestionSourceDisposition[q.state], importBatchId: batchId, createdById: actorId } });
-        const version = await tx.questionVersion.create({ data: { questionId: question.id, version: 1, lifecycle: QuestionLifecycle.DRAFT, questionText: q.questionText.en, questionTextMl: q.questionText.ml, explanation: q.explanation?.en, explanationMl: q.explanation?.ml, correctOptionKey: q.correctAnswer, unresolvedReason: q.unresolvedReason, sourceDocumentId, sourcePage: q.questionPaperPage, officialAnswerKeyPage: q.answerKeyPage, officialAnswerKeyRef: m.paper.answerKeyReference, officialAnswerMetadata: { source: "official_import" }, ruleReferences: q.ruleReferences as never, assets: q.assetReferences as never, options: { create: q.options.map((option) => ({ optionKey: option.key, originalOrder: option.originalOrder, optionText: option.text.en, optionTextMl: option.text.ml })) } } });
+        const version = await tx.questionVersion.create({ data: { questionId: question.id, version: 1, lifecycle: QuestionLifecycle.DRAFT, questionText: q.questionText.en, questionTextMl: q.questionText.ml, explanation: q.explanation?.en, explanationMl: q.explanation?.ml, originalLanguage: questionMeta.originalLanguage, correctOptionKey: q.correctAnswer, unresolvedReason: q.unresolvedReason, sourceDocumentId, sourcePage: q.questionPaperPage, officialAnswerKeyPage: q.answerKeyPage, officialAnswerKeyRef: m.paper.answerKeyReference, officialAnswerMetadata: { source: "official_import", answerKeyType: normalized.answerKeyType }, ruleReferences: q.ruleReferences as never, ruleEvidence: questionMeta.ruleEvidence as never, reviewEvidence: { sourceDocumentReference: questionMeta.sourceDocumentReference, officialSourceUrl: questionMeta.officialSourceUrl, importedAt: new Date().toISOString(), verified: false }, assets: q.assetReferences as never, options: { create: q.options.map((option) => ({ optionKey: option.key, originalOrder: option.originalOrder, optionText: option.text.en, optionTextMl: option.text.ml })) } } });
         const topicCodes = [...new Set(q.topics)];
         if (topicCodes.length) {
           const topicRows = await tx.topic.findMany({ where: { subjectId, code: { in: topicCodes }, archivedAt: null }, select: { id: true, code: true } });
           if (topicRows.length !== topicCodes.length) throw new BadRequestException(`Question ${q.originalQuestionNumber} references an unavailable topic`);
           await tx.questionTopic.createMany({ data: topicRows.map((topic) => ({ questionId: question.id, topicId: topic.id })) });
         }
-        await Promise.all(booklets.map((booklet) => tx.bookletQuestionMapping.create({ data: { paperBookletId: booklet.id, questionVersionId: version.id, originalQuestionNumber: q.originalQuestionNumber, optionOrder: [...q.options].sort((a, b) => a.originalOrder - b.originalOrder).map((x) => x.key), officialCorrectOptionKey: q.correctAnswer, answerKeyPage: q.answerKeyPage } })));
+        const mappingInputs = questionMeta.bookletMappings ?? booklets.map((booklet) => ({ bookletCode: booklet.code, optionOrder: [...q.options].sort((a, b) => a.originalOrder - b.originalOrder).map((option) => option.key), officialCorrectOptionKey: q.correctAnswer, answerKeyPage: q.answerKeyPage }));
+        await Promise.all(mappingInputs.map((mapping) => {
+          const booklet = booklets.find((row) => row.code === mapping.bookletCode);
+          if (!booklet) throw new BadRequestException(`Question ${q.originalQuestionNumber} references an unavailable booklet`);
+          return tx.bookletQuestionMapping.create({ data: { paperBookletId: booklet.id, questionVersionId: version.id, originalQuestionNumber: q.originalQuestionNumber, optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: mapping.officialCorrectOptionKey, answerKeyPage: mapping.answerKeyPage } });
+        }));
       }
       await tx.importBatch.update({ where: { id: batchId }, data: { status: ImportBatchStatus.IMPORTED, paperId: paper.id } });
       await tx.adminAuditLog.create({ data: { actorUserId: actorId, targetType: "question_import", targetRecordId: batchId, action: "question_bank.import.completed" } });
