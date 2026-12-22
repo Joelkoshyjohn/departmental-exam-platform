@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "ts-node src/main.ts",
     "build": "prisma generate && tsc -p tsconfig.build.json",
-    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js",
+    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js dist/auth/auth.password-reset.spec.js",
     "test:integration": "npm run build && node --test dist/auth/auth.integration.spec.js",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",

@@ -37,6 +37,8 @@ Session records store only SHA-256 hashes of random session and CSRF tokens. Ses
 
 Email verification is required for login, including in production. Registration stores a random single-use token as a SHA-256 hash and sends a link to `FRONTEND_URL/verify-email`; tokens expire after `EMAIL_VERIFICATION_TTL_HOURS` (default 24, maximum 168). The API accepts `POST /auth/verify-email` with `{ "token" }` and `POST /auth/resend-verification` with `{ "email" }`. Verification is limited to five requests per IP per 15 minutes; resend is limited to three per IP per 15 minutes and always returns the same generic `202` response. Resending invalidates previous links. A failed SMTP delivery does not remove the user or token; request a new link after the mail service is available. `AUTH_ALLOW_UNVERIFIED_LOGIN=true` remains a local development-only bypass and is ignored in production.
 
+Password recovery uses `POST /auth/forgot-password` with `{ "email" }` and always returns the same generic `202` response for matching and non-matching addresses. Requests are limited to five per IP per 15 minutes and three per account digest per 15-minute window. Eligible accounts must have verified email. Reset tokens are stored only as SHA-256 hashes, expire after one hour, and are invalidated by another reset request. `POST /auth/reset-password` accepts `{ "token", "password" }`; the password must be 12–128 characters. A successful reset atomically updates the Argon2id hash, consumes outstanding reset tokens, and revokes all existing sessions. It does not sign the user in, and a password-change email is sent when SMTP is available.
+
 Development email is captured by Mailpit. `npm run db:up` starts PostgreSQL and Mailpit; open `http://localhost:8025` to inspect messages. The SMTP service uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `SMTP_FROM`. Defaults target local Mailpit on port 1025. Configure these variables for the chosen production SMTP provider, and set `FRONTEND_URL` to the trusted HTTPS frontend URL. The frontend verification page calls the backend after the user clicks Verify; set `AUTH_API_URL` when building the frontend for production (it defaults to `http://localhost:4000` locally). SMTP errors are not logged because provider errors can include message details or credentials.
 
 The reusable `@Roles(...)` metadata and `RolesGuard` enforce database-backed roles on protected routes. `/auth/me` permits every defined role; the current API has no administrative route.
@@ -58,14 +60,20 @@ Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settin
 3. Alternatively call `POST http://localhost:4000/auth/verify-email` with the same Origin, `Content-Type: application/json`, and `{ "token": "..." }`. A valid token succeeds once; replayed and expired links are rejected.
 4. To replace a link, call `POST http://localhost:4000/auth/resend-verification` with the same Origin and `{ "email": "..." }`. Expect the generic `202` response for existing and unknown addresses; inspect Mailpit for the new message. The previous link is invalidated.
 
+## Postman password reset flow
+
+1. Call `POST http://localhost:4000/auth/forgot-password` with `Origin: http://localhost:3000`, `Content-Type: application/json`, and `{ "email": "verified-account@example.com" }`. Expect the generic `202` response. Unknown addresses receive the identical response.
+2. Open Mailpit at `http://localhost:8025` and follow the reset link. The frontend asks for a new password and confirmation; the API accepts passwords from 12 through 128 characters. Direct API testing can send `POST http://localhost:4000/auth/reset-password` with the same Origin and `{ "token": "...", "password": "a new password with 12 chars" }`.
+3. Expect `200` and log in with the new password. The old password must receive `401`, all sessions issued before reset must receive `401` from `/auth/me`, and replaying the token must fail. The reset response does not set login cookies.
+
 ## Verification
 
 From `backend/`:
 
-- `npm test` runs registration and login unit tests.
-- `npm run test:integration` runs the PostgreSQL-backed cookie/session lifecycle test. It requires the database migration to be applied and the PostgreSQL connection (including the SSH tunnel, if used) to be reachable.
+- `npm test` runs registration, login, email verification, and password reset unit tests.
+- `npm run test:integration` runs PostgreSQL-backed authentication and password reset lifecycle tests. It requires migrations to be applied and the PostgreSQL connection (including the SSH tunnel, if used) to be reachable.
 - `npm run build` generates Prisma Client and compiles NestJS.
 
 ## Frontend
 
-From `frontend/`, use `npm run dev` for port 3000, `npm run build` for a production build, and `npm run start` to serve it.
+From `frontend/`, use `npm run dev` for port 3000, `npm run build` for a production build, and `npm run start` to serve it. Set `AUTH_API_URL` before building for production. Login, forgot-password, and reset-password pages use the existing email/password API and responsive platform styling.

@@ -13,6 +13,7 @@ import {
 } from "./auth-cookies";
 import { PrismaService } from "../prisma/prisma.service";
 import { createHash, randomBytes } from "node:crypto";
+import { plainToInstance } from "class-transformer";
 
 test("database-backed login, current-user, and revocable logout flow", async () => {
   const previousSmtpPort = process.env.SMTP_PORT;
@@ -291,3 +292,116 @@ function baseUrlFor(app: Awaited<ReturnType<typeof createApplication>>): string 
   assert.ok(address && typeof address === "object");
   return `http://127.0.0.1:${address.port}`;
 }
+
+test("database-backed password reset is generic, single-use, and revokes existing sessions", async () => {
+  const previousSmtpPort = process.env.SMTP_PORT;
+  const previousSmtpHost = process.env.SMTP_HOST;
+  process.env.SMTP_HOST = "127.0.0.1";
+  process.env.SMTP_PORT = "1";
+  const app = await createApplication();
+  let userId: string | undefined;
+  const rateLimitKeys = new Set<string>();
+
+  try {
+    await app.listen(0, "127.0.0.1");
+    const prisma = app.get(PrismaService);
+    const address = `reset-${randomUUID()}@example.test`;
+    const currentPassword = "original password 123";
+    const user = await prisma.user.create({
+      data: {
+        name: "Reset Integration",
+        email: address,
+        passwordHash: await argon2.hash(currentPassword),
+        role: Role.CUSTOMER,
+        emailVerifiedAt: new Date(),
+      },
+      select: { id: true },
+    });
+    userId = user.id;
+    const origin = configuredWebOrigin();
+    const login = await fetch(`${baseUrlFor(app)}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: address, password: currentPassword }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.getSetCookie().find((value) => value.startsWith(`${sessionCookieName()}=`))?.split(";", 1)[0];
+    assert.ok(cookie);
+
+    const postForgot = (email: string) => fetch(`${baseUrlFor(app)}/auth/forgot-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email }),
+    });
+    const knownResponse = await postForgot(address);
+    const unknownEmail = `missing-${randomUUID()}@example.test`;
+    const unknownResponse = await postForgot(unknownEmail);
+    assert.equal(knownResponse.status, 202);
+    assert.equal(unknownResponse.status, 202);
+    assert.equal(await knownResponse.text(), await unknownResponse.text());
+
+    for (const email of [address, unknownEmail]) {
+      rateLimitKeys.add(createHash("sha256").update(email).digest("hex"));
+    }
+    let current = await prisma.passwordResetToken.findFirst({ where: { userId: user.id }, select: { tokenHash: true } });
+    assert.ok(current?.tokenHash);
+    for (let attempt = 0; attempt < 2; attempt += 1) assert.equal((await postForgot(address)).status, 202);
+    const beforeAccountLimit = await prisma.passwordResetToken.findFirst({ where: { userId: user.id }, select: { tokenHash: true } });
+    assert.ok(beforeAccountLimit?.tokenHash);
+    assert.notEqual(beforeAccountLimit.tokenHash, current.tokenHash);
+    assert.equal((await postForgot(address)).status, 202);
+    current = await prisma.passwordResetToken.findFirst({ where: { userId: user.id }, select: { tokenHash: true } });
+    assert.equal(current?.tokenHash, beforeAccountLimit.tokenHash);
+    assert.equal((await postForgot(`ip-limit-${randomUUID()}@example.test`)).status, 429);
+
+    const rawToken = randomBytes(32).toString("base64url");
+    await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+    await prisma.passwordResetToken.create({
+      data: {
+        tokenHash: createHash("sha256").update(rawToken).digest("hex"),
+        userId: user.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const resetPassword = "a new secure password 456";
+    const reset = await fetch(`${baseUrlFor(app)}/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ token: rawToken, password: resetPassword }),
+    });
+    assert.equal(reset.status, 200);
+    assert.equal(reset.headers.getSetCookie().length, 0);
+    assert.equal(await prisma.passwordResetToken.count({ where: { userId: user.id } }), 0);
+    const oldSession = await fetch(`${baseUrlFor(app)}/auth/me`, { headers: { Cookie: cookie } });
+    assert.equal(oldSession.status, 401);
+    const oldPasswordLogin = await fetch(`${baseUrlFor(app)}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: address, password: currentPassword }),
+    });
+    assert.equal(oldPasswordLogin.status, 401);
+    const newPasswordLogin = await fetch(`${baseUrlFor(app)}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: address, password: resetPassword }),
+    });
+    assert.equal(newPasswordLogin.status, 200);
+    const replay = await fetch(`${baseUrlFor(app)}/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ token: rawToken, password: "another new password 789" }),
+    });
+    assert.equal(replay.status, 400);
+  } finally {
+    const prisma = app.get(PrismaService);
+    if (rateLimitKeys.size) {
+      await prisma.passwordResetRateLimit.deleteMany({ where: { accountKey: { in: [...rateLimitKeys] } } });
+    }
+    if (userId) await prisma.user.delete({ where: { id: userId } });
+    await app.close();
+    if (previousSmtpPort === undefined) delete process.env.SMTP_PORT;
+    else process.env.SMTP_PORT = previousSmtpPort;
+    if (previousSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = previousSmtpHost;
+  }
+});

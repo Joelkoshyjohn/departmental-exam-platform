@@ -18,17 +18,18 @@ enum Role {
 }
 
 model User {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String
+  id                  String               @id @default(uuid()) @db.Uuid
+  name                String
   /// Stored lowercase and trimmed; the initial migration enforces this constraint.
-  email              String              @unique @db.VarChar(320)
-  passwordHash       String
-  role               Role                @default(CUSTOMER)
-  emailVerifiedAt    DateTime?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
-  sessions           Session[]
-  verificationTokens VerificationToken[]
+  email               String               @unique @db.VarChar(320)
+  passwordHash        String
+  role                Role                 @default(CUSTOMER)
+  emailVerifiedAt     DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  sessions            Session[]
+  verificationTokens  VerificationToken[]
+  passwordResetTokens PasswordResetToken[]
 }
 
 model Session {
@@ -55,4 +56,24 @@ model VerificationToken {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  tokenHash String   @unique @db.Char(64)
+  userId    String   @unique @db.Uuid
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+model PasswordResetRateLimit {
+  accountKey      String   @db.Char(64)
+  windowStartedAt DateTime
+  attempts        Int      @default(0)
+
+  @@id([accountKey, windowStartedAt])
+  @@index([windowStartedAt])
 }

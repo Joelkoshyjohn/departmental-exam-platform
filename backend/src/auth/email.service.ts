@@ -7,29 +7,64 @@ export class EmailService {
   private transporter?: Transporter;
 
   async sendVerification(email: string, token: string): Promise<void> {
+    const link = this.frontendLink("/verify-email", token);
+    await this.sendMail(
+      email,
+      "Verify your email address",
+      `Verify your email address using this link: ${link}`,
+      `<p>Verify your email address:</p><p><a href="${link}">Verify email</a></p>`,
+    );
+  }
+
+  async sendPasswordReset(email: string, token: string): Promise<void> {
+    const link = this.frontendLink("/reset-password", token);
+    await this.sendMail(
+      email,
+      "Reset your password",
+      `Reset your password using this link: ${link}`,
+      `<p>Use this link to reset your password:</p><p><a href="${link}">Reset password</a></p>`,
+    );
+  }
+
+  async sendPasswordChanged(email: string): Promise<void> {
+    await this.sendMail(
+      email,
+      "Your password was changed",
+      "Your Departmental Exam Platform password was changed. If you did not make this change, contact support.",
+      "<p>Your Departmental Exam Platform password was changed.</p><p>If you did not make this change, contact support.</p>",
+    );
+  }
+
+  private frontendLink(path: string, token: string): string {
+    const frontendUrl = process.env.FRONTEND_URL ?? configuredWebOrigin();
+    const parsed = new URL(frontendUrl);
+    if (parsed.protocol !== "https:" && process.env.NODE_ENV === "production") {
+      throw new Error("FRONTEND_URL must use HTTPS in production");
+    }
+    if (parsed.origin !== configuredWebOrigin()) {
+      throw new Error("FRONTEND_URL must use the configured WEB_ORIGIN");
+    }
+    const link = new URL(path, parsed);
+    link.searchParams.set("token", token);
+    return link.toString();
+  }
+
+  private async sendMail(to: string, subject: string, text: string, html: string): Promise<void> {
     const host = process.env.SMTP_HOST ?? "127.0.0.1";
     const port = Number(process.env.SMTP_PORT ?? 1025);
     const secure = process.env.SMTP_SECURE === "true";
     const user = process.env.SMTP_USER;
     const pass = process.env.SMTP_PASSWORD;
     const from = process.env.SMTP_FROM ?? "Departmental Exam Platform <no-reply@localhost>";
-    const frontendUrl = process.env.FRONTEND_URL ?? configuredWebOrigin();
 
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error("SMTP_PORT must be a valid TCP port");
-    }
-    const parsedFrontend = new URL(frontendUrl);
-    if (parsedFrontend.protocol !== "https:" && process.env.NODE_ENV === "production") {
-      throw new Error("FRONTEND_URL must use HTTPS in production");
     }
     if (process.env.NODE_ENV === "production" && (!process.env.SMTP_HOST || !process.env.SMTP_FROM)) {
       throw new Error("SMTP_HOST and SMTP_FROM must be configured in production");
     }
     if (Boolean(user) !== Boolean(pass)) {
       throw new Error("SMTP_USER and SMTP_PASSWORD must be configured together");
-    }
-    if (parsedFrontend.origin !== configuredWebOrigin()) {
-      throw new Error("FRONTEND_URL must use the configured WEB_ORIGIN");
     }
 
     this.transporter ??= nodemailer.createTransport({
@@ -42,14 +77,12 @@ export class EmailService {
       socketTimeout: 5_000,
     });
 
-    const link = new URL("/verify-email", parsedFrontend);
-    link.searchParams.set("token", token);
     await this.transporter.sendMail({
       from,
-      to: email,
-      subject: "Verify your email address",
-      text: `Verify your email address using this link: ${link.toString()}`,
-      html: `<p>Verify your email address:</p><p><a href="${link.toString()}">Verify email</a></p>`,
+      to,
+      subject,
+      text,
+      html,
     });
   }
 }

@@ -29,6 +29,8 @@ import { RolesGuard } from "./roles.guard";
 import { SessionGuard } from "./session.guard";
 import { VerifyEmailDto } from "./verify-email.dto";
 import { ResendVerificationDto } from "./resend-verification.dto";
+import { ForgotPasswordDto } from "./forgot-password.dto";
+import { ResetPasswordDto } from "./reset-password.dto";
 
 @Controller("auth")
 export class AuthController {
@@ -56,6 +58,22 @@ export class AuthController {
   @UseGuards(ThrottlerGuard, CsrfGuard)
   resendVerification(@Body() body: ResendVerificationDto) {
     return this.authService.resendVerification(body);
+  }
+
+  @Post("forgot-password")
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  forgotPassword(@Body() body: ForgotPasswordDto) {
+    return this.authService.forgotPassword(body);
+  }
+
+  @Post("reset-password")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(ThrottlerGuard, CsrfGuard)
+  resetPassword(@Body() body: ResetPasswordDto) {
+    return this.authService.resetPassword(body);
   }
 
   @Post("login")
