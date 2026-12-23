@@ -134,7 +134,9 @@ export class QuestionBankService {
       const question = await this.prisma.question.findUnique({ where: { id }, include: { versions: { orderBy: { version: "desc" }, take: 1 } } });
       const version = question?.versions[0];
       if (!question || question.archivedAt) throw new NotFoundException("Question not found");
-      if (!version || version.lifecycle !== QuestionLifecycle.DRAFT || question.lifecycle !== QuestionLifecycle.DRAFT) throw new ConflictException("Only the current draft question can be edited");
+      const correction = question.lifecycle === QuestionLifecycle.PUBLISHED && Boolean(version?.correctionOfVersionId);
+      if (!version || version.lifecycle !== QuestionLifecycle.DRAFT || question.lifecycle !== QuestionLifecycle.DRAFT && !correction) throw new ConflictException("Only the current draft question can be edited");
+      if (correction && (dto.sourceDisposition !== undefined || dto.topicIds !== undefined)) throw new BadRequestException("Correction drafts cannot change published source disposition or topics");
       if (dto.options) this.validateOptions(dto.options, dto.correctOptionKey ?? version.correctOptionKey ?? undefined, dto.unresolvedReason ?? version.unresolvedReason ?? undefined, (dto.sourceDisposition ?? question.sourceDisposition) !== "DELETED");
       const nextDisposition = dto.sourceDisposition ?? question.sourceDisposition;
       if (nextDisposition !== "ACTIVE" && dto.correctOptionKey) throw new BadRequestException("Deleted or unresolved questions cannot contain an official answer");
@@ -147,8 +149,8 @@ export class QuestionBankService {
       if (dto.topicIds) await this.validateTopics(question.paperId, dto.topicIds);
       if (dto.bookletMappings) await this.validateBookletMappings(question.paperId, dto.bookletMappings, dto.correctOptionKey ?? version.correctOptionKey ?? undefined);
       return this.prisma.$transaction(async (tx) => {
-        await tx.question.update({ where: { id }, data: { sourceDisposition: dto.sourceDisposition } });
-        await tx.questionVersion.update({ where: { id: version.id }, data: { questionText: dto.questionText, questionTextMl: dto.questionTextMl, originalLanguage: dto.originalLanguage, explanation: dto.explanation, explanationMl: dto.explanationMl, correctOptionKey: nextDisposition === "ACTIVE" ? dto.correctOptionKey : null, unresolvedReason: dto.correctOptionKey || nextDisposition === "DELETED" ? null : dto.unresolvedReason, sourceDocumentId: dto.sourceDocumentId, sourcePage: dto.sourcePage, officialAnswerKeyPage: dto.officialAnswerKeyPage, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerMetadata: dto.officialAnswerMetadata as never,
+        if (!correction && dto.sourceDisposition !== undefined) await tx.question.update({ where: { id }, data: { sourceDisposition: dto.sourceDisposition } });
+        await tx.questionVersion.update({ where: { id: version.id }, data: { questionText: dto.questionText, questionTextMl: dto.questionTextMl, originalLanguage: dto.originalLanguage, explanation: dto.explanation, explanationMl: dto.explanationMl, correctOptionKey: nextDisposition === "ACTIVE" ? dto.correctOptionKey : null, currentRuleAnswerKey: dto.currentRuleAnswerKey, unresolvedReason: dto.correctOptionKey || nextDisposition === "DELETED" ? null : dto.unresolvedReason, sourceDocumentId: dto.sourceDocumentId, sourcePage: dto.sourcePage, officialAnswerKeyPage: dto.officialAnswerKeyPage, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerMetadata: dto.officialAnswerMetadata as never,
           ...(dto.options ? { options: { deleteMany: {}, create: dto.options.map(optionData) } } : {}) } });
         if (dto.bookletMappings) {
           await tx.bookletQuestionMapping.deleteMany({ where: { questionVersionId: version.id } });

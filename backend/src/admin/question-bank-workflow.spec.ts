@@ -99,7 +99,7 @@ function harness(current: any) {
   const state = new Map([[current.id, current]]);
   const db: any = {
     question: { findUnique: async (input: any) => state.get(input.where.id) ?? null, updateMany: async (input: any) => { parentUpdates.push(input); const row = state.get(input.where.id); if (row?.lifecycle === input.where.lifecycle) { row.lifecycle = input.data.lifecycle; if (input.data.withdrawnAt) row.withdrawnAt = input.data.withdrawnAt; return { count: 1 }; } return { count: 0 }; } },
-    questionVersion: { updateMany: async (input: any) => { versionUpdates.push(input); const row = [...state.values()].find((candidate) => candidate.versions[0].id === input.where.id); const version = row?.versions[0]; if (version?.lifecycle === input.where.lifecycle) { Object.assign(version, input.data); return { count: 1 }; } return { count: 0 }; } },
+    questionVersion: { findFirst: async () => current.versions[0], updateMany: async (input: any) => { versionUpdates.push(input); const row = [...state.values()].find((candidate) => candidate.versions[0].id === input.where.id); const version = row?.versions[0]; if (version?.lifecycle === input.where.lifecycle) { Object.assign(version, input.data); return { count: 1 }; } return { count: 0 }; } },
     questionReviewEvent: { create: async (input: any) => { eventInputs.push(input.data); eventActions.push(input.data.action); return input.data; } },
     adminAuditLog: { create: async () => ({ id: "audit-1" }) },
     $transaction: async (operation: any) => operation(db),

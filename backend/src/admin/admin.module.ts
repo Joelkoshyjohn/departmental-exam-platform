@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { AuthModule } from "../auth/auth.module";
 import { PrismaModule } from "../prisma/prisma.module";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { RolesGuard } from "../auth/roles.guard";
@@ -17,10 +18,12 @@ import { PrivateDocumentStorageService } from "./private-document-storage.servic
 import { DocumentSecurityService } from "./document-security.service";
 import { QuestionBankWorkflowController, PublicQuestionBankController } from "./question-bank-workflow.controller";
 import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
+import { AdminQuestionCorrectionsController, CustomerQuestionReportsController } from "./question-corrections.controller";
+import { QuestionCorrectionsService } from "./question-corrections.service";
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [AdminController, QuestionBankController, QuestionBankImportController, QuestionBankWorkflowController, PublicQuestionBankController],
-  providers: [AdminAuditService, AdminMfaService, QuestionBankService, QuestionBankImportService, QuestionBankWorkflowService, ClamAvScannerService, PrivateDocumentStorageService, DocumentSecurityService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
+  imports: [PrismaModule, AuthModule],
+  controllers: [AdminController, QuestionBankController, QuestionBankImportController, QuestionBankWorkflowController, PublicQuestionBankController, CustomerQuestionReportsController, AdminQuestionCorrectionsController],
+  providers: [AdminAuditService, AdminMfaService, QuestionBankService, QuestionBankImportService, QuestionBankWorkflowService, QuestionCorrectionsService, ClamAvScannerService, PrivateDocumentStorageService, DocumentSecurityService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
 })
 export class AdminModule {}

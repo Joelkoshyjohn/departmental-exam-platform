@@ -1,6 +1,6 @@
 # Question Bank CMS API: Stage 1
 
-All endpoints are private NestJS administration APIs under `/admin/question-bank`. They require a verified ADMIN or SUPER_ADMIN account, a live session cookie with `mfaVerifiedAt`, and CSRF protection for writes. EDITOR and REVIEWER permissions are intentionally unchanged until the SRS permission matrix is settled. There are no public question or answer-key routes.
+Administrative endpoints under `/admin/question-bank` require a verified ADMIN or SUPER_ADMIN account, a live session cookie with `mfaVerifiedAt`, and CSRF protection for writes. Customer report routes require a verified CUSTOMER session; the public preview returns only published free-sample question text and options without answer keys. EDITOR and REVIEWER permissions remain unchanged until the SRS permission matrix is settled.
 
 Use `Origin: http://localhost:3000` for writes. For a write with an authenticated session, send both cookies and `X-CSRF-Token` matching the readable `dep_csrf` cookie. Production uses the `__Host-dep_session` and `__Host-dep_csrf` cookie names.
 
@@ -180,3 +180,47 @@ Content-Type: application/json
 The paper publish body uses the same `accessTier` field. Publishing is transactional and uses conditional state updates to prevent duplicate concurrent publication. Published `QuestionVersion` content remains immutable. Withdrawal prevents the parent question from appearing in new previews while retaining the historical published version and audit trail. Public sample responses are `Cache-Control: private, no-store` and omit correct answers. Premium delivery requires a customer entitlement system that is outside this stage; the public sample endpoint therefore returns only free samples. Do not treat admin previews as customer payloads.
 
 Typical responses: `200` for successful review/publish operations, `400` for malformed input, `401` without a valid session, `403` for role/MFA/CSRF denial, `404` for inaccessible/missing records, `409` for invalid transitions, self-approval or concurrent state conflicts, and `422` when required content or evidence is incomplete. Bulk endpoints return an independent success/error result for every requested id.
+
+## Stage 4 error reports and corrections
+
+`GET /question-bank/public/papers/:id/preview` includes `questionId` and `questionVersionId` for each accessible free-sample question, without answer keys. Customers need a verified `CUSTOMER` session and Origin/CSRF headers for writes. They can report only a currently published free-sample version; premium and withdrawn versions are not reportable through this API. One report per customer/version is allowed, with five submissions per account per hour and five requests per IP per minute.
+
+| Method | Route | Body or query | Access |
+|---|---|---|---|
+| `POST` | `/question-bank/reports/questions/:questionId` | `{ "versionId", "reason", "detail"? }` | Customer |
+| `GET` | `/question-bank/reports` | `page`, `pageSize` | Customer's own reports |
+| `GET` | `/question-bank/reports/:id` | — | Owner only |
+| `GET` | `/admin/question-bank/reports` | `page`, `pageSize`, `status`, `search` | Admin |
+| `GET` | `/admin/question-bank/reports/:id` | — | Admin |
+| `POST` | `/admin/question-bank/reports/:id/resolve` | `{ "status", "comment"? }` | Admin |
+| `POST` | `/admin/question-bank/questions/:id/corrections` | `{ "reason", "evidence", "currentRuleAnswerKey"? }` | Admin |
+| `GET` | `/admin/question-bank/questions/:id/versions` | — | Admin |
+| `GET` | `/admin/question-bank/questions/:id/versions/compare` | `previousId`, `correctedId` | Admin |
+
+Report reasons: `INCORRECT_ANSWER`, `TRANSLATION_ERROR`, `OUTDATED_RULE`, `UNCLEAR_QUESTION`, `OTHER`. Statuses: `OPEN`, `UNDER_REVIEW`, `RESOLVED`, `DISMISSED`. Final resolution and dismissal require a comment. The API assigns the responsible administrator and timestamps. Admin routes require a verified MFA session and CSRF for writes; editor/reviewer roles remain ungranted.
+
+Postman customer example (use the exact IDs from a free-sample preview):
+
+```http
+POST {{api}}/question-bank/reports/questions/{{questionId}}
+Origin: {{webOrigin}}
+Cookie: dep_session={{customerSession}}; dep_csrf={{customerCsrf}}
+X-CSRF-Token: {{customerCsrf}}
+Content-Type: application/json
+
+{ "versionId": "{{questionVersionId}}", "reason": "TRANSLATION_ERROR", "detail": "The Malayalam option text differs from the source." }
+```
+
+Postman administrator example:
+
+```http
+POST {{api}}/admin/question-bank/questions/{{questionId}}/corrections
+Origin: {{webOrigin}}
+Cookie: dep_session={{adminSession}}; dep_csrf={{adminCsrf}}
+X-CSRF-Token: {{adminCsrf}}
+Content-Type: application/json
+
+{ "reason": "Reviewed translation report", "evidence": "Source document page 2, reviewer note 17", "currentRuleAnswerKey": "B" }
+```
+
+The correction copies content, options, booklet mappings and source references into a new `DRAFT` version. Edit it through `PATCH /admin/question-bank/questions/:id/draft`, then call the Stage 3 `validate`, `submit-review`, `approve`, and `publish` endpoints. A different administrator must approve it. The original version and its official historical answer remain unchanged; `currentRuleAnswerKey` is separate. Publishing sets the prior version to `SUPERSEDED` in the same transaction as the new `PUBLISHED` version. The public preview only selects the active version and excludes withdrawn questions. No score recalculation occurs; future exam attempts can reference the stable version ID. Authorized historical result review is left to the exam engine. Reports trigger an email notification to each verified administrator through the configured SMTP service; delivery errors do not discard the report.

@@ -35,6 +35,14 @@ export class EmailService {
     );
   }
 
+  async sendQuestionReportNotice(email: string, reportId: string, reason: string): Promise<void> {
+    const origin = process.env.FRONTEND_URL ?? configuredWebOrigin();
+    const base = new URL(origin);
+    if (base.origin !== configuredWebOrigin() || process.env.NODE_ENV === "production" && base.protocol !== "https:") throw new Error("Report notification URL must match the configured secure frontend origin");
+    const url = new URL(`/admin/question-bank/reports/${encodeURIComponent(reportId)}`, base).toString();
+    await this.sendMail(email, "New question error report", `A customer submitted a question report (${reason}). Review it in the administrator console: ${url}`, `<p>A customer submitted a question report (${reason}).</p><p><a href="${url}">Review report</a></p>`);
+  }
+
   private frontendLink(path: string, token: string): string {
     const frontendUrl = process.env.FRONTEND_URL ?? configuredWebOrigin();
     const parsed = new URL(frontendUrl);

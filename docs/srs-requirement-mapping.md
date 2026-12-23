@@ -23,8 +23,16 @@ Integer `schemaVersion: 1` remains supported unchanged. The new strict contract 
 - Confirm the official answer-key type vocabulary and whether an answer key can be absent while some questions still carry official answers.
 - Confirm whether reviewer evidence requires a structured evidence entity and required evidence types beyond the stored JSON evidence and verification timestamps.
 - Confirm rule-effective-date semantics and whether dates need jurisdiction/time-zone precision beyond a calendar date.
-- Confirm the final editor/reviewer permission matrix before implementing review transitions.
+- Confirm the final editor/reviewer permission matrix before granting those roles review transitions. Current review and correction routes are limited to existing administrator roles.
 
 ## Out of scope for this task
 
-PDF/JSON extraction beyond the strict manifest, review workflow implementation, publishing, customer-facing question delivery, and all other SRS modules remain future work. Independent public branding is preserved; internal source and permission metadata are retained without presenting source-owner branding as platform branding.
+PDF/JSON extraction beyond the strict manifest, the complete customer exam engine, premium entitlements, and remaining SRS modules remain future work. Independent public branding is preserved; internal source and permission metadata are retained without presenting source-owner branding as platform branding.
+
+## Stage 4 FR-25 and FR-33 mapping
+
+| Requirement | Implementation status | Test coverage | Deviation / pending decision |
+| --- | --- | --- | --- |
+| FR-25 customer error reporting | Authenticated customers can report an accessible free-sample published question/version with a reason and timestamp, subject to duplicate and IP/account limits; customers can read only their own reports. | Stage 4 unit and PostgreSQL integration tests cover ownership, duplicates and premium/withdrawn denial. | Premium reporting waits for an entitlement service. |
+| FR-33 report management | Administrator MFA routes provide a searchable paginated queue and open, under-review, resolved and dismissed statuses with actor, comment and timestamps; new reports notify verified administrators through configured SMTP. | Stage 4 integration covers report creation, resolution and authorization. | Delivery depends on SMTP configuration; failures do not discard reports. |
+| FR-33 correction and version history | Correction creates a copied draft version with reason/evidence and separate historical/current-rule answer fields; existing review requires a different administrator, and publication transactionally supersedes the prior version. Published content remains immutable. | Stage 4 unit and isolated PostgreSQL tests cover concurrent correction/publication, immutability and preserved versions. | No automatic score changes; exam attempts and authorized result review belong to the future exam engine. |

@@ -88,6 +88,22 @@ enum QuestionReviewEventAction {
   COMMENTED
   PUBLISHED
   WITHDRAWN
+  CORRECTION_CREATED
+  SUPERSEDED
+}
+
+enum QuestionReportReason {
+  INCORRECT_ANSWER
+  TRANSLATION_ERROR
+  OUTDATED_RULE
+  UNCLEAR_QUESTION
+  OTHER
+}
+enum QuestionReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
 }
 
 model User {
@@ -119,6 +135,9 @@ model User {
   questionImportBatches     ImportBatch[]          @relation("QuestionImportCreatedBy")
   reviewedQuestionVersions  QuestionVersion[]      @relation("QuestionVersionReviewer")
   questionReviewEvents      QuestionReviewEvent[]
+  questionReports           QuestionErrorReport[]  @relation("QuestionReportCustomer")
+  resolvedQuestionReports   QuestionErrorReport[]  @relation("QuestionReportResolver")
+  preparedQuestionVersions  QuestionVersion[]      @relation("QuestionVersionPreparer")
 }
 
 model Session {
@@ -375,6 +394,7 @@ model Question {
   paper                  ExaminationPaper          @relation(fields: [paperId], references: [id], onDelete: Restrict)
   createdBy              User                      @relation("QuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   versions               QuestionVersion[]
+  reports                QuestionErrorReport[]
   topics                 QuestionTopic[]
   importBatch            ImportBatch?              @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
 
@@ -402,6 +422,12 @@ model QuestionVersion {
   translationVerifiedAt  DateTime?
   reviewedAt             DateTime?
   reviewedById           String?                  @db.Uuid
+  createdById            String?                  @db.Uuid
+  correctionOfVersionId  String?                  @db.Uuid
+  correctionReason       String?                  @db.Text
+  correctionEvidence     String?                  @db.Text
+  historicalAnswerKey    String?                  @db.VarChar(1)
+  currentRuleAnswerKey   String?                  @db.VarChar(1)
   accessTier             QuestionAccessTier?
   publishedAt            DateTime?
   correctOptionKey       String?                  @db.VarChar(1)
@@ -416,12 +442,39 @@ model QuestionVersion {
   question               Question                 @relation(fields: [questionId], references: [id], onDelete: Restrict)
   sourceDocument         SourceDocument?          @relation(fields: [sourceDocumentId], references: [id], onDelete: Restrict)
   reviewedBy             User?                    @relation("QuestionVersionReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  createdBy              User?                    @relation("QuestionVersionPreparer", fields: [createdById], references: [id], onDelete: Restrict)
+  correctionOf           QuestionVersion?         @relation("QuestionVersionCorrection", fields: [correctionOfVersionId], references: [id], onDelete: Restrict)
+  corrections            QuestionVersion[]        @relation("QuestionVersionCorrection")
+  reports                QuestionErrorReport[]
   options                AnswerOption[]
   bookletMappings        BookletQuestionMapping[]
   reviewEvents           QuestionReviewEvent[]
 
   @@unique([questionId, version])
   @@index([lifecycle])
+}
+
+model QuestionErrorReport {
+  id                 String               @id @default(uuid()) @db.Uuid
+  customerId         String               @db.Uuid
+  questionId         String               @db.Uuid
+  questionVersionId  String               @db.Uuid
+  reason             QuestionReportReason
+  detail             String?              @db.Text
+  status             QuestionReportStatus @default(OPEN)
+  resolutionComment  String?              @db.Text
+  resolvedById       String?              @db.Uuid
+  submittedAt        DateTime             @default(now())
+  reviewedAt         DateTime?
+  resolvedAt         DateTime?
+  customer           User                 @relation("QuestionReportCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  question           Question             @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  questionVersion    QuestionVersion      @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+  resolvedBy         User?                @relation("QuestionReportResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
+
+  @@unique([customerId, questionVersionId])
+  @@index([status, submittedAt])
+  @@index([questionId, submittedAt])
 }
 
 model QuestionReviewEvent {
@@ -475,7 +528,7 @@ model BookletQuestionMapping {
   paperBooklet             PaperBooklet    @relation(fields: [paperBookletId], references: [id], onDelete: Restrict)
   questionVersion          QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
 
-  @@unique([paperBookletId, originalQuestionNumber])
+  @@unique([paperBookletId, questionVersionId])
   @@index([questionVersionId])
 }
 

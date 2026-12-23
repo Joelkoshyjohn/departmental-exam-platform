@@ -105,6 +105,7 @@ export class CreateDraftQuestionDto {
   @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => DraftBookletMappingDto) bookletMappings?: DraftBookletMappingDto[];
 }
 export class UpdateDraftQuestionDto {
+  @IsOptional() @IsIn(["A", "B", "C", "D"]) currentRuleAnswerKey?: string;
   @IsOptional() @IsEnum(QuestionSourceDisposition) sourceDisposition?: QuestionSourceDisposition;
   @IsOptional() @IsString() @Length(1, 30000) questionText?: string;
   @IsOptional() @IsString() @MaxLength(30000) questionTextMl?: string;
