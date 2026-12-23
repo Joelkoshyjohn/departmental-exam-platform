@@ -12,6 +12,6 @@ import { AdminMfaService } from "./admin-mfa.service";
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 5 }])],
   controllers: [AuthController],
   providers: [AuthService, EmailService, AdminMfaService, CsrfGuard, RolesGuard, SessionGuard],
-  exports: [EmailService],
+  exports: [EmailService, AdminMfaService],
 })
 export class AuthModule {}

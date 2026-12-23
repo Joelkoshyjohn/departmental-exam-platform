@@ -18,12 +18,12 @@ export class ExamsController {
 
   @Get("examinations/catalog") catalog() { return this.exams.catalog(); }
   @Get("examinations/:examId/workspace") workspace(@Param("examId", ParseUUIDPipe) examId: string, @Req() req: AuthenticatedRequest) { return this.exams.workspace(examId, req.auth!.user.id); }
-  @Get("examinations/:examId/papers") papers(@Param("examId", ParseUUIDPipe) examId: string, @Query("year") year?: string, @Query("session") session?: string, @Query("subjectId") subjectId?: string, @Query("topicId") topicId?: string, @Query("paperCode") paperCode?: string) {
+  @Get("examinations/:examId/papers") papers(@Param("examId", ParseUUIDPipe) examId: string, @Req() req: AuthenticatedRequest, @Query("year") year?: string, @Query("session") session?: string, @Query("subjectId") subjectId?: string, @Query("topicId") topicId?: string, @Query("paperCode") paperCode?: string) {
     const parsedYear = year === undefined ? undefined : Number(year);
     if (parsedYear !== undefined && (!Number.isInteger(parsedYear) || parsedYear < 1900 || parsedYear > 2200)) throw new BadRequestException("year is invalid");
     if ([subjectId, topicId].some(value => value !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))) throw new BadRequestException("subjectId and topicId must be UUIDs");
     if (session && session.length > 80 || paperCode && paperCode.length > 80) throw new BadRequestException("Filter is too long");
-    return this.exams.papers(examId, { year: parsedYear, session, subjectId, topicId, paperCode });
+    return this.exams.papers(examId, req.auth!.user.id, { year: parsedYear, session, subjectId, topicId, paperCode });
   }
 
   @Post("examinations/:examId/practice")

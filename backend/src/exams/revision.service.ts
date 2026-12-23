@@ -2,13 +2,12 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException } 
 import { ExamAttemptMode, ExamAttemptStatus, MistakeStatus, QuestionAccessTier, QuestionLifecycle, QuestionSourceDisposition, RevisionSessionSource, Prisma } from "../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ExamService } from "./exam.service";
-import { FreeOnlyEntitlementService } from "./entitlement.service";
+import { SubscriptionEntitlementService } from "../subscriptions/entitlement.service";
 import { StartRevisionDto } from "./revision.dto";
 
 const currentAccessible = {
   lifecycle: QuestionLifecycle.PUBLISHED,
   publishedAt: { not: null },
-  accessTier: QuestionAccessTier.FREE_SAMPLE,
   question: {
     lifecycle: QuestionLifecycle.PUBLISHED,
     archivedAt: null,
@@ -20,12 +19,12 @@ const currentAccessible = {
 
 @Injectable()
 export class RevisionService {
-  constructor(private readonly prisma: PrismaService, private readonly exams: ExamService, private readonly entitlements: FreeOnlyEntitlementService) {}
+  constructor(private readonly prisma: PrismaService, private readonly exams: ExamService, private readonly entitlements: SubscriptionEntitlementService) {}
 
   async addBookmark(customerId: string, questionId: string) {
-    const version = await this.prisma.questionVersion.findFirst({ where: { ...currentAccessible, questionId }, select: { id: true, accessTier: true } });
+    const version = await this.prisma.questionVersion.findFirst({ where: { ...currentAccessible, questionId }, select: { id: true, accessTier: true, question: { select: { paper: { select: { subject: { select: { examId: true } } } } } } } });
     if (!version) throw new NotFoundException("Eligible question not found");
-    await this.entitlements.assertCanAccess(customerId, version.accessTier!);
+    await this.entitlements.assertCanAccess(customerId, version.accessTier!, version.question.paper.subject.examId);
     try {
       return await this.prisma.customerBookmark.create({ data: { customerId, questionId, savedVersionId: version.id }, select: { id: true, questionId: true, savedVersionId: true, createdAt: true } });
     } catch (error) {
@@ -53,11 +52,11 @@ export class RevisionService {
       this.prisma.customerBookmark.findMany({ where, orderBy: { createdAt: "desc" }, skip: (page - 1) * pageSize, take: pageSize, include: { question: { include: { paper: { include: { subject: { include: { exam: true } } } }, versions: { where: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null } }, take: 1, select: { id: true, questionText: true, questionTextMl: true, accessTier: true } } } }, savedVersion: { select: { id: true } } } }),
       this.prisma.customerBookmark.count({ where }),
     ]);
-    return { items: rows.map(row => {
-      const active = row.question.lifecycle === QuestionLifecycle.PUBLISHED && !row.question.archivedAt && !row.question.withdrawnAt && row.question.sourceDisposition === QuestionSourceDisposition.ACTIVE && row.question.versions[0]?.accessTier === QuestionAccessTier.FREE_SAMPLE;
+    return { items: await Promise.all(rows.map(async row => {
       const current = row.question.versions[0];
-      return { id: row.id, questionId: row.questionId, savedVersionId: row.savedVersionId, createdAt: row.createdAt, available: active, ...(active && current ? { currentVersionId: current.id, questionText: current.questionText, questionTextMl: current.questionTextMl, exam: { id: row.question.paper.subject.exam.id, code: row.question.paper.subject.exam.code, name: row.question.paper.subject.exam.name }, subject: { id: row.question.paper.subject.id, name: row.question.paper.subject.name }, paperId: row.question.paperId } : {}) };
-    }), page, pageSize, total };
+      const active = row.question.lifecycle === QuestionLifecycle.PUBLISHED && !row.question.archivedAt && !row.question.withdrawnAt && row.question.sourceDisposition === QuestionSourceDisposition.ACTIVE && !!current && await this.entitlements.canAccess(customerId, current.accessTier!, row.question.paper.subject.examId);
+      return { id: row.id, questionId: row.questionId, savedVersionId: row.savedVersionId, createdAt: row.createdAt, available: !!active, ...(active && current ? { currentVersionId: current.id, questionText: current.questionText, questionTextMl: current.questionTextMl, exam: { id: row.question.paper.subject.exam.id, code: row.question.paper.subject.exam.code, name: row.question.paper.subject.exam.name }, subject: { id: row.question.paper.subject.id, name: row.question.paper.subject.name }, paperId: row.question.paperId } : {}) };
+    })), page, pageSize, total };
   }
 
   async startBookmarks(customerId: string, examId: string, input: StartRevisionDto) {
@@ -77,11 +76,11 @@ export class RevisionService {
       }),
       this.prisma.customerMistake.count({ where }),
     ]);
-    return { items: items.map(row => {
+    return { items: await Promise.all(items.map(async row => {
       const current = row.question.versions[0];
-      const available = row.question.lifecycle === QuestionLifecycle.PUBLISHED && !row.question.archivedAt && !row.question.withdrawnAt && row.question.sourceDisposition === QuestionSourceDisposition.ACTIVE && current?.accessTier === QuestionAccessTier.FREE_SAMPLE;
+      const available = row.question.lifecycle === QuestionLifecycle.PUBLISHED && !row.question.archivedAt && !row.question.withdrawnAt && row.question.sourceDisposition === QuestionSourceDisposition.ACTIVE && !!current && await this.entitlements.canAccess(customerId, current.accessTier!, row.question.paper.subject.examId);
       return { id: row.id, questionId: row.questionId, status: row.status, lastIncorrectAt: row.lastIncorrectAt, resolvedAt: row.resolvedAt, lastIncorrectAttemptQuestionId: row.lastIncorrectAttemptQuestionId, available, ...(available && current ? { currentVersionId: current.id, questionText: current.questionText, questionTextMl: current.questionTextMl, exam: { id: row.question.paper.subject.exam.id, name: row.question.paper.subject.exam.name }, subject: { id: row.question.paper.subject.id, name: row.question.paper.subject.name } } : {}) };
-    }), page, pageSize, total };
+    })), page, pageSize, total };
   }
 
   async startMistakes(customerId: string, examId: string, input: StartRevisionDto) {
@@ -107,7 +106,6 @@ export class RevisionService {
   private async startForQuestions(customerId: string, examId: string, questionIds: string[], source: RevisionSessionSource, input: StartRevisionDto) {
     const ids = [...new Set(questionIds)];
     const versions = ids.length ? await this.prisma.questionVersion.findMany({ where: { ...currentAccessible, questionId: { in: ids }, question: { ...currentAccessible.question, paper: { ...currentAccessible.question.paper, subject: { examId, archivedAt: null } } } }, select: { id: true }, take: 500 }) : [];
-    for (const _version of versions) await this.entitlements.assertCanAccess(customerId, QuestionAccessTier.FREE_SAMPLE);
     return this.exams.start(customerId, examId, ExamAttemptMode.PRACTICE, { questionCount: input.questionCount, language: input.language }, { source, versionIds: versions.map(row => row.id) });
   }
 }

@@ -131,6 +131,40 @@ enum RevisionSessionSource {
   MISTAKES
 }
 
+enum SubscriptionBillingMode {
+  ONE_TIME
+  AUTO_RENEW
+}
+
+enum CustomerSubscriptionStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  PAYMENT_FAILED
+}
+
+enum CustomerEntitlementSource {
+  SUBSCRIPTION
+  TRIAL
+  ADMIN_OVERRIDE
+}
+
+enum CustomerEntitlementStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum SubscriptionPaymentStatus {
+  CREATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
 model User {
   id                        String                 @id @default(uuid()) @db.Uuid
   name                      String
@@ -166,6 +200,14 @@ model User {
   examAttempts              ExamAttempt[]
   bookmarks                 CustomerBookmark[]
   mistakes                  CustomerMistake[]
+  mobileIdentity            VerifiedMobileIdentity?
+  mobileOtpChallenges       MobileOtpChallenge[]
+  subscriptions             CustomerSubscription[]
+  entitlements              CustomerEntitlement[]
+  subscriptionTrial         SubscriptionTrial?
+  billingConsents           BillingConsent[]
+  createdSubscriptionPlans  SubscriptionPlan[]      @relation("SubscriptionPlanCreatedBy")
+  createdEntitlements       CustomerEntitlement[]   @relation("EntitlementCreatedBy")
 }
 
 model Session {
@@ -223,6 +265,7 @@ model AdminAuditLog {
   targetType     String?             @db.VarChar(80)
   targetRecordId String?             @db.Uuid
   action         String              @db.VarChar(120)
+  metadata       Json?
   createdAt      DateTime            @default(now())
   actor          User?               @relation("AdminAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
 
@@ -267,6 +310,9 @@ model ExamCategory {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   exams       Exam[]
+  packageMemberships SubscriptionPackageCategory[]
+  planMemberships SubscriptionPlanCategory[]
+  entitlements CustomerEntitlement[]
 }
 
 model Exam {
@@ -283,6 +329,8 @@ model Exam {
   createdBy   User         @relation("ExamCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   subjects    Subject[]
   attempts    ExamAttempt[]
+  planMemberships SubscriptionPlanExam[]
+  entitlements CustomerEntitlement[]
 
   @@unique([categoryId, code])
   @@index([archivedAt])
@@ -685,4 +733,225 @@ model ImportBatch {
 
   @@index([createdById, createdAt])
   @@index([status, createdAt])
+}
+
+model VerifiedMobileIdentity {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  phoneHash String   @unique @db.Char(64)
+  verifiedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+}
+
+model MobileOtpChallenge {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  phoneHash  String   @db.Char(64)
+  codeHash   String   @db.Char(64)
+  expiresAt  DateTime
+  attempts   Int      @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, phoneHash, createdAt])
+}
+
+model MobileOtpRateLimit {
+  keyHash         String   @db.Char(64)
+  windowStartedAt DateTime
+  attempts        Int      @default(0)
+
+  @@id([keyHash, windowStartedAt])
+  @@index([windowStartedAt])
+}
+
+model SubscriptionPackage {
+  id          String                       @id @default(uuid()) @db.Uuid
+  code        String                       @unique @db.VarChar(80)
+  name        String                       @db.VarChar(160)
+  description String?                      @db.Text
+  isActive    Boolean                      @default(true)
+  archivedAt  DateTime?
+  createdAt   DateTime                     @default(now())
+  updatedAt   DateTime                     @updatedAt
+  categories  SubscriptionPackageCategory[]
+  plans       SubscriptionPlan[]
+  trials      SubscriptionTrial[]
+
+  @@index([isActive, archivedAt])
+}
+
+model SubscriptionPackageCategory {
+  packageId  String              @db.Uuid
+  categoryId String              @db.Uuid
+  package    SubscriptionPackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  category   ExamCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([packageId, categoryId])
+  @@index([categoryId])
+}
+
+model SubscriptionPlan {
+  id                 String                          @id @default(uuid()) @db.Uuid
+  packageId          String                          @db.Uuid
+  version            Int
+  regularPricePaise  Int
+  offerPricePaise    Int
+  accessDurationDays Int                             @default(60)
+  trialDurationHours Int                             @default(24)
+  trialEnabled       Boolean                         @default(true)
+  promoStartsAt      DateTime?
+  promoEndsAt        DateTime?
+  isCurrent          Boolean                         @default(true)
+  createdById        String?                         @db.Uuid
+  createdAt          DateTime                        @default(now())
+  package            SubscriptionPackage             @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  createdBy          User?                           @relation("SubscriptionPlanCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  exams              SubscriptionPlanExam[]
+  categories         SubscriptionPlanCategory[]
+  billingMethods     SubscriptionPlanBillingMethod[]
+  subscriptions      CustomerSubscription[]
+  trials             SubscriptionTrial[]
+
+  @@unique([packageId, version])
+  @@index([packageId, isCurrent])
+  @@index([promoStartsAt, promoEndsAt])
+}
+
+model SubscriptionPlanExam {
+  planId String           @db.Uuid
+  examId String           @db.Uuid
+  plan   SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  exam   Exam             @relation(fields: [examId], references: [id], onDelete: Restrict)
+
+  @@id([planId, examId])
+  @@index([examId])
+}
+
+model SubscriptionPlanCategory {
+  planId     String           @db.Uuid
+  categoryId String           @db.Uuid
+  plan       SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  category   ExamCategory     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([planId, categoryId])
+  @@index([categoryId])
+}
+
+model SubscriptionPlanBillingMethod {
+  id        String                  @id @default(uuid()) @db.Uuid
+  planId    String                  @db.Uuid
+  mode      SubscriptionBillingMode
+  isEnabled Boolean                 @default(true)
+  plan      SubscriptionPlan        @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@unique([planId, mode])
+}
+
+model CustomerSubscription {
+  id                  String                           @id @default(uuid()) @db.Uuid
+  customerId          String                           @db.Uuid
+  planId              String                           @db.Uuid
+  billingMode         SubscriptionBillingMode
+  status              CustomerSubscriptionStatus       @default(PENDING_PAYMENT)
+  amountPaise         Int
+  currency            String                           @default("INR") @db.Char(3)
+  accessStartsAt      DateTime?
+  accessEndsAt        DateTime?
+  renewalAt           DateTime?
+  cancelAtPeriodEnd   Boolean                          @default(false)
+  cancelledAt         DateTime?
+  createdAt           DateTime                         @default(now())
+  updatedAt           DateTime                         @updatedAt
+  customer            User                             @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  plan                SubscriptionPlan                 @relation(fields: [planId], references: [id], onDelete: Restrict)
+  entitlements        CustomerEntitlement[]
+  paymentTransactions SubscriptionPaymentTransaction[]
+  billingConsents     BillingConsent[]
+
+  @@index([customerId, status, accessEndsAt])
+  @@index([planId, createdAt])
+}
+
+model SubscriptionTrial {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  customerId         String                    @unique @db.Uuid
+  packageId          String                    @db.Uuid
+  planId             String                    @db.Uuid
+  emailIdentityHash  String                    @unique @db.Char(64)
+  mobileIdentityHash String                    @unique @db.Char(64)
+  status             CustomerEntitlementStatus @default(ACTIVE)
+  startedAt          DateTime                  @default(now())
+  expiresAt          DateTime
+  createdAt          DateTime                  @default(now())
+  customer           User                      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  package            SubscriptionPackage       @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  plan               SubscriptionPlan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+  entitlements       CustomerEntitlement[]
+
+  @@index([packageId, createdAt])
+  @@index([status, expiresAt])
+}
+
+model CustomerEntitlement {
+  id             String                    @id @default(uuid()) @db.Uuid
+  customerId     String                    @db.Uuid
+  examId         String?                   @db.Uuid
+  categoryId     String?                   @db.Uuid
+  source         CustomerEntitlementSource
+  status         CustomerEntitlementStatus @default(ACTIVE)
+  subscriptionId String?                   @db.Uuid
+  trialId        String?                   @db.Uuid
+  startsAt       DateTime                  @default(now())
+  endsAt         DateTime
+  revokedAt      DateTime?
+  createdById    String?                   @db.Uuid
+  createdAt      DateTime                  @default(now())
+  customer       User                      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  exam           Exam?                     @relation(fields: [examId], references: [id], onDelete: Restrict)
+  category       ExamCategory?             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subscription   CustomerSubscription?     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  trial          SubscriptionTrial?        @relation(fields: [trialId], references: [id], onDelete: Restrict)
+  createdBy      User?                     @relation("EntitlementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([customerId, examId, status, endsAt])
+  @@index([customerId, categoryId, status, endsAt])
+  @@index([subscriptionId])
+  @@index([trialId])
+}
+
+model SubscriptionPaymentTransaction {
+  id             String                    @id @default(uuid()) @db.Uuid
+  subscriptionId String                    @db.Uuid
+  mode           SubscriptionBillingMode
+  status         SubscriptionPaymentStatus @default(CREATED)
+  amountPaise    Int
+  gateway        String?                   @db.VarChar(80)
+  gatewayRef     String?                   @unique @db.VarChar(255)
+  verifiedAt     DateTime?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+  subscription   CustomerSubscription      @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([subscriptionId, createdAt])
+}
+
+model BillingConsent {
+  id              String                  @id @default(uuid()) @db.Uuid
+  customerId      String                  @db.Uuid
+  subscriptionId  String                  @db.Uuid
+  mode            SubscriptionBillingMode
+  termsVersion    String                  @db.VarChar(80)
+  consentTextHash String                  @db.Char(64)
+  sourceIpHash    String                  @db.Char(64)
+  acceptedAt      DateTime                @default(now())
+  revokedAt       DateTime?
+  customer        User                    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscription    CustomerSubscription    @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, acceptedAt])
+  @@index([subscriptionId])
 }

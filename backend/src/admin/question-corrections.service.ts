@@ -1,17 +1,18 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from "@nestjs/common";
-import { QuestionAccessTier, QuestionLifecycle, QuestionReportStatus } from "../generated/prisma/client";
+import { QuestionLifecycle, QuestionReportStatus } from "../generated/prisma/client";
 import { AuthenticatedUser } from "../auth/auth.types";
 import { EmailService } from "../auth/email.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateCorrectionDto, CreateReportDto, ResolveReportDto } from "./question-corrections.dto";
+import { SubscriptionEntitlementService } from "../subscriptions/entitlement.service";
 
 @Injectable()
 export class QuestionCorrectionsService {
-  constructor(private readonly prisma: PrismaService, private readonly email: EmailService) {}
+  constructor(private readonly prisma: PrismaService, private readonly email: EmailService, private readonly entitlements: SubscriptionEntitlementService) {}
 
   async report(questionId: string, dto: CreateReportDto, user: AuthenticatedUser) {
-    const version = await this.prisma.questionVersion.findUnique({ where: { id: dto.versionId }, select: { id: true, questionId: true, lifecycle: true, accessTier: true, question: { select: { lifecycle: true, archivedAt: true } } } });
-    if (!version || version.questionId !== questionId || version.lifecycle !== QuestionLifecycle.PUBLISHED || version.question.lifecycle !== QuestionLifecycle.PUBLISHED || version.question.archivedAt || version.accessTier !== QuestionAccessTier.FREE_SAMPLE) throw new NotFoundException("Accessible question version not found");
+    const version = await this.prisma.questionVersion.findUnique({ where: { id: dto.versionId }, select: { id: true, questionId: true, lifecycle: true, accessTier: true, question: { select: { lifecycle: true, archivedAt: true, paper: { select: { subject: { select: { examId: true } } } } } } } });
+    if (!version || version.questionId !== questionId || version.lifecycle !== QuestionLifecycle.PUBLISHED || version.question.lifecycle !== QuestionLifecycle.PUBLISHED || version.question.archivedAt || !version.accessTier || !(await this.entitlements.canAccess(user.id, version.accessTier, version.question.paper.subject.examId))) throw new NotFoundException("Accessible question version not found");
     const since = new Date(Date.now() - 60 * 60_000);
     try {
       const report = await this.prisma.$transaction(async (tx) => {

@@ -6,7 +6,7 @@ import { ExamsController } from "./exams.controller";
 import { RevisionController } from "./revision.controller";
 import { ExamService } from "./exam.service";
 import { RevisionService } from "./revision.service";
-import { FreeOnlyEntitlementService } from "./entitlement.service";
+import { SubscriptionsModule } from "../subscriptions/subscriptions.module";
 
-@Module({ imports: [PrismaModule, AuthModule], controllers: [ExamsController, RevisionController], providers: [ExamService, RevisionService, FreeOnlyEntitlementService, VerifiedEmailGuard] })
+@Module({ imports: [PrismaModule, AuthModule, SubscriptionsModule], controllers: [ExamsController, RevisionController], providers: [ExamService, RevisionService, VerifiedEmailGuard] })
 export class ExamsModule {}
