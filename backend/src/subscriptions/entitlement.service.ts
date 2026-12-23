@@ -19,7 +19,7 @@ export class SubscriptionEntitlementService {
         AND: [{ OR: [
           { source: CustomerEntitlementSource.ADMIN_OVERRIDE },
           { source: CustomerEntitlementSource.TRIAL, trial: { status: CustomerEntitlementStatus.ACTIVE, expiresAt: { gt: now } } },
-          { source: CustomerEntitlementSource.SUBSCRIPTION, subscription: { status: "ACTIVE", accessEndsAt: { gt: now } } },
+          { source: CustomerEntitlementSource.SUBSCRIPTION, subscription: { status: { in: ["ACTIVE", "CANCELLED", "PAYMENT_FAILED"] }, accessEndsAt: { gt: now } } },
         ] }],
       },
     })) > 0;

@@ -6,7 +6,7 @@ import { configuredWebOrigin, sessionTtlMs } from "./auth/auth-cookies";
 
 export async function createApplication() {
   sessionTtlMs();
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
   if (!Number.isInteger(trustedProxyHops) || trustedProxyHops < 0 || trustedProxyHops > 5) {
     throw new Error("TRUST_PROXY_HOPS must be an integer between 0 and 5");

@@ -208,6 +208,7 @@ model User {
   billingConsents           BillingConsent[]
   createdSubscriptionPlans  SubscriptionPlan[]      @relation("SubscriptionPlanCreatedBy")
   createdEntitlements       CustomerEntitlement[]   @relation("EntitlementCreatedBy")
+  billingMethodUpdates      BillingMethodConfiguration[] @relation("BillingMethodUpdatedBy")
 }
 
 model Session {
@@ -863,6 +864,8 @@ model CustomerSubscription {
   renewalAt           DateTime?
   cancelAtPeriodEnd   Boolean                          @default(false)
   cancelledAt         DateTime?
+  gatewayPlanId       String?                          @db.VarChar(255)
+  gatewaySubscriptionId String?                        @unique @db.VarChar(255)
   createdAt           DateTime                         @default(now())
   updatedAt           DateTime                         @updatedAt
   customer            User                             @relation(fields: [customerId], references: [id], onDelete: Restrict)
@@ -904,6 +907,7 @@ model CustomerEntitlement {
   status         CustomerEntitlementStatus @default(ACTIVE)
   subscriptionId String?                   @db.Uuid
   trialId        String?                   @db.Uuid
+  paymentTransactionId String?              @db.Uuid
   startsAt       DateTime                  @default(now())
   endsAt         DateTime
   revokedAt      DateTime?
@@ -914,12 +918,14 @@ model CustomerEntitlement {
   category       ExamCategory?             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   subscription   CustomerSubscription?     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
   trial          SubscriptionTrial?        @relation(fields: [trialId], references: [id], onDelete: Restrict)
+  paymentTransaction SubscriptionPaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict)
   createdBy      User?                     @relation("EntitlementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([customerId, examId, status, endsAt])
   @@index([customerId, categoryId, status, endsAt])
   @@index([subscriptionId])
   @@index([trialId])
+  @@index([paymentTransactionId])
 }
 
 model SubscriptionPaymentTransaction {
@@ -930,13 +936,41 @@ model SubscriptionPaymentTransaction {
   amountPaise    Int
   gateway        String?                   @db.VarChar(80)
   gatewayRef     String?                   @unique @db.VarChar(255)
+  gatewayOrderId String?                   @unique @db.VarChar(255)
+  gatewayPaymentId String?                 @unique @db.VarChar(255)
+  capturedAt     DateTime?
+  refundedAt     DateTime?
+  failureCode    String?                   @db.VarChar(100)
   verifiedAt     DateTime?
   createdAt      DateTime                  @default(now())
   updatedAt      DateTime                  @updatedAt
   subscription   CustomerSubscription      @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  entitlements   CustomerEntitlement[]
 
   @@index([status, createdAt])
   @@index([subscriptionId, createdAt])
+}
+
+model BillingMethodConfiguration {
+  mode      SubscriptionBillingMode @id
+  isEnabled Boolean                 @default(false)
+  updatedById String?               @db.Uuid
+  updatedAt DateTime                @updatedAt
+  updatedBy User?                   @relation("BillingMethodUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+}
+
+model RazorpayWebhookEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  eventId         String   @unique @db.VarChar(255)
+  eventType       String   @db.VarChar(120)
+  payloadHash     String   @db.Char(64)
+  providerOrderId String?  @db.VarChar(255)
+  providerPaymentId String? @db.VarChar(255)
+  providerSubscriptionId String? @db.VarChar(255)
+  processedAt     DateTime?
+  outcome         String   @default("RECEIVED") @db.VarChar(40)
+  createdAt       DateTime @default(now())
+  @@index([eventType, createdAt])
 }
 
 model BillingConsent {

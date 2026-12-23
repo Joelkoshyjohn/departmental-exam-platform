@@ -15,7 +15,6 @@ export interface RecurringMandateGateway {
 @Injectable()
 export class PaymentGatewayReadiness {
   readonly supportedModes = [SubscriptionBillingMode.ONE_TIME, SubscriptionBillingMode.AUTO_RENEW];
-  // Intentionally no provider is configured in Stage 7A. Stage 7B supplies implementations and
-  // independently verifies provider signatures before a transaction can activate any entitlement.
-  get configured() { return false; }
+  // Keeps older readiness consumers aligned with the TEST-only provider gate.
+  get configured() { return process.env.RAZORPAY_MODE === "TEST" && /^rzp_test_[A-Za-z0-9]+$/.test(process.env.RAZORPAY_KEY_ID ?? "") && !!process.env.RAZORPAY_KEY_SECRET?.trim(); }
 }

@@ -22,8 +22,8 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     assert.equal(migration.status, 0, migration.stderr || migration.stdout);
     app = await createApplication(); app.useLogger(false); await app.listen(0, "127.0.0.1");
     const db = app.get(PrismaService);
-    const admin = await actor(db, "author", "ADMIN"); const reviewer = await actor(db, "reviewer", "ADMIN"); const customer = await actor(db, "customer", "CUSTOMER"); const other = await actor(db, "other", "CUSTOMER");
-    const auth = await session(db, customer.id); const otherAuth = await session(db, other.id); const adminAuth = await session(db, admin.id, true); const reviewerAuth = await session(db, reviewer.id, true);
+    const admin = await actor(db, "author", "ADMIN"); const reviewer = await actor(db, "reviewer", "ADMIN"); const superAdmin = await actor(db, "super", "SUPER_ADMIN"); const customer = await actor(db, "customer", "CUSTOMER"); const other = await actor(db, "other", "CUSTOMER");
+    const auth = await session(db, customer.id); const otherAuth = await session(db, other.id); const adminAuth = await session(db, admin.id, true); const reviewerAuth = await session(db, reviewer.id, true); const superAuth = await session(db, superAdmin.id, true);
     const category = await db.examCategory.findUniqueOrThrow({ where: { code: "KSR_HIGHER" } });
     const exam = await db.exam.create({ data: { categoryId: category.id, code: `STAGE5-${randomUUID().slice(0, 7)}`, name: "Synthetic customer exam", createdById: admin.id } });
     const subject = await db.subject.create({ data: { examId: exam.id, code: "GEN", name: "General", createdById: admin.id } });
@@ -123,18 +123,24 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     const premiumPractice = await post(`/examinations/${exam.id}/practice`, { paperId: premiumPaper.id });
     assert.equal(premiumPractice.status, 201, "a verified trial grants the package category entitlement");
     await post(`/examination-attempts/${(await premiumPractice.json() as { id: string }).id}/submit`);
-    assert.equal((await post("/subscriptions/purchase-intents", { planId: trialPackage.plans[0].id, billingMode: "AUTO_RENEW" })).status, 400, "auto-renew requires consent");
+    assert.equal((await post("/subscriptions/purchase-intents", { planId: trialPackage.plans[0].id, billingMode: "AUTO_RENEW" })).status, 400, "gateway is fail-closed without test credentials");
+    const adminBillingToggle = await post("/admin/subscriptions/billing-methods", { mode: "ONE_TIME", isEnabled: true }, adminAuth);
+    assert.equal(adminBillingToggle.status, 400, "admin cannot enable payments without TEST credentials");
     const recurringIntent = await post("/subscriptions/purchase-intents", { planId: trialPackage.plans[0].id, billingMode: "AUTO_RENEW", autoRenewConsent: true, termsVersion: "test-v1" });
-    assert.equal(recurringIntent.status, 202);
-    const recurring = await recurringIntent.json() as { subscription: { id: string }; paidAccessGranted: boolean };
-    assert.equal(recurring.paidAccessGranted, false);
-    assert.equal(await db.billingConsent.count({ where: { subscription: { customerId: customer.id }, termsVersion: "test-v1" } }), 1);
-    assert.equal((await post(`/subscriptions/${recurring.subscription.id}/cancel`)).status, 201);
+    assert.equal(recurringIntent.status, 400, "AUTO_RENEW remains disabled without verified Razorpay TEST credentials");
+    assert.equal(await db.billingConsent.count({ where: { subscription: { customerId: customer.id }, termsVersion: "test-v1" } }), 0);
     const paidIntent = await post("/subscriptions/purchase-intents", { planId: trialPackage.plans[0].id, billingMode: "ONE_TIME" });
-    assert.equal(paidIntent.status, 202);
-    const intent = await paidIntent.json() as { subscription: { status: string }; payment: { status: string }; paidAccessGranted: boolean };
-    assert.equal(intent.subscription.status, "PENDING_PAYMENT"); assert.equal(intent.payment.status, "CREATED"); assert.equal(intent.paidAccessGranted, false, "unverified payment never grants paid access");
+    assert.equal(paidIntent.status, 400, "ONE_TIME remains disabled without verified Razorpay TEST credentials");
     assert.equal(await db.customerEntitlement.count({ where: { customerId: customer.id, source: "SUBSCRIPTION" } }), 0);
+
+    const planBody = { categoryIds: [category.id], examIds: [exam.id], regularPricePaise: 24900, offerPricePaise: 19900, accessDurationDays: 60, trialDurationHours: 24, trialEnabled: true, billingMethods: ["ONE_TIME"], promoStartsAt: null, promoEndsAt: null };
+    const createPackage = await post("/admin/subscription-packages", { ...planBody, code: `RACE_${randomUUID().slice(0, 8).toUpperCase()}`, name: "Version race fixture" }, adminAuth); assert.equal(createPackage.status, 201, await createPackage.clone().text());
+    const createdPackage = await createPackage.json() as { package: { id: string } };
+    const revisions = await Promise.all([post(`/admin/subscription-packages/${createdPackage.package.id}/plan-versions`, planBody, adminAuth), post(`/admin/subscription-packages/${createdPackage.package.id}/plan-versions`, planBody, adminAuth)]);
+    assert.deepEqual(revisions.map(response => response.status).sort(), [201, 409], "concurrent revisions have one winner");
+    assert.equal(await db.subscriptionPlan.count({ where: { packageId: createdPackage.package.id, isCurrent: true } }), 1, "only one plan version remains current");
+    const override = await post("/admin/subscriptions/entitlements/overrides", { customerId: customer.id, categoryId: category.id, durationDays: 2, reason: "Integration test override" }, superAuth); assert.equal(override.status, 201);
+    assert.equal(await db.adminAuditLog.count({ where: { actorUserId: superAdmin.id, action: "subscription.entitlement.override.created" } }), 1, "super-admin override writes an audit record");
     assert.equal((await fetch(`${root}/examination-attempts/${practice.id}`, { headers: headers(otherAuth) })).status, 404);
   } catch (error) {
     console.error("Examination integration assertion failed", error);
@@ -165,6 +171,6 @@ test("customer examination workspaces, practice, mock security, scoring and owne
   }
 });
 
-async function actor(prisma: PrismaService, label: string, role: "ADMIN" | "CUSTOMER") { return prisma.user.create({ data: { name: label, email: `stage5-${label}-${randomUUID()}@example.test`, passwordHash: "synthetic", role, emailVerifiedAt: new Date() } }); }
+async function actor(prisma: PrismaService, label: string, role: "ADMIN" | "CUSTOMER" | "SUPER_ADMIN") { return prisma.user.create({ data: { name: label, email: `stage5-${label}-${randomUUID()}@example.test`, passwordHash: "synthetic", role, emailVerifiedAt: new Date() } }); }
 async function session(prisma: PrismaService, userId: string, mfa = false) { const token = randomBytes(32).toString("base64url"); const csrf = randomBytes(32).toString("base64url"); await prisma.session.create({ data: { userId, tokenHash: hashSecret(token), csrfTokenHash: hashSecret(csrf), expiresAt: new Date(Date.now() + 60 * 60_000), mfaVerifiedAt: mfa ? new Date() : null } }); return { token, csrf }; }
 async function sourceDocument(prisma: PrismaService, userId: string, label: string) { const bytes = Buffer.from(`Stage 5 synthetic ${label}`); return prisma.sourceDocument.create({ data: { originalFileName: `${label}.pdf`, mimeType: "application/pdf", sha256: createHash("sha256").update(bytes).digest("hex"), storageReference: `${randomUUID()}.pdf`, pageCount: 1, provenance: "Synthetic source", sourceOwner: "Fixture owner", reproductionPermissionStatus: "CONFIRMED", permissionEvidenceRef: "synthetic permission evidence", sourceReference: `s5-${randomUUID()}`, uploadedById: userId } }); }

@@ -21,6 +21,17 @@ export class PurchaseIntentDto {
   @IsString() @MaxLength(80) @IsOptional() termsVersion?: string;
 }
 
+export class VerifyPaymentDto {
+  @IsString() @MaxLength(255) razorpay_order_id!: string;
+  @IsString() @MaxLength(255) razorpay_payment_id!: string;
+  @IsString() @Matches(/^[a-f0-9]{64}$/i) razorpay_signature!: string;
+}
+
+export class BillingMethodConfigDto {
+  @IsEnum(SubscriptionBillingMode) mode!: SubscriptionBillingMode;
+  @IsBoolean() isEnabled!: boolean;
+}
+
 export class CreatePackageDto {
   @IsString() @Matches(/^[A-Z0-9_]{2,80}$/) code!: string;
   @IsString() @MaxLength(160) name!: string;

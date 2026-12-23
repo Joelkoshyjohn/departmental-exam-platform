@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Ip, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post, Query, Req, UnauthorizedException, UseGuards } from "@nestjs/common";
+import type { RawBodyRequest } from "@nestjs/common";
+import type { Request } from "express";
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { Role } from "../generated/prisma/client";
 import { AuthenticatedRequest } from "../auth/auth.types";
@@ -8,7 +10,7 @@ import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
 import { VerifiedEmailGuard } from "../admin/verified-email.guard";
 import { AdminMfaGuard } from "../admin/admin-mfa.guard";
-import { ConfirmMobileVerificationDto, CreatePackageDto, CreatePlanVersionDto, EntitlementOverrideDto, MobileVerificationDto, PackageSearchDto, PurchaseIntentDto, StartTrialDto } from "./subscription.dto";
+import { BillingMethodConfigDto, ConfirmMobileVerificationDto, CreatePackageDto, CreatePlanVersionDto, EntitlementOverrideDto, MobileVerificationDto, PackageSearchDto, PurchaseIntentDto, StartTrialDto, VerifyPaymentDto } from "./subscription.dto";
 import { MobileIdentityService } from "./mobile-identity.service";
 import { SubscriptionService } from "./subscription.service";
 
@@ -35,6 +37,19 @@ export class SubscriptionController {
 
   @Post(":id/cancel") @UseGuards(ThrottlerGuard) @Throttle({ default: { limit: 5, ttl: 60_000 } })
   cancel(@Param("id", ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest) { return this.subscriptions.cancel(req.auth!.user.id, id); }
+
+  @Post(":id/verify-payment") @UseGuards(ThrottlerGuard) @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  verifyPayment(@Param("id", ParseUUIDPipe) id: string, @Body() body: VerifyPaymentDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.verifyOneTimePayment(req.auth!.user.id, id, body); }
+}
+
+@Controller("subscriptions/razorpay/webhook")
+export class RazorpayWebhookController {
+  constructor(private readonly subscriptions: SubscriptionService) {}
+  @Post() @HttpCode(200)
+  webhook(@Req() req: RawBodyRequest<Request>, @Headers("x-razorpay-signature") signature?: string, @Headers("x-razorpay-event-id") eventId?: string) {
+    if (!req.rawBody || !signature || !eventId || eventId.length > 255) throw new UnauthorizedException("Invalid webhook request");
+    return this.subscriptions.acceptWebhook(req.rawBody, signature, eventId);
+  }
 }
 
 @Controller("admin/subscription-packages")
@@ -55,5 +70,7 @@ export class AdminSubscriptionOperationsController {
   constructor(private readonly subscriptions: SubscriptionService) {}
 
   @Get("payments") payments(@Query() query: PackageSearchDto) { return this.subscriptions.adminPayments(query.page, query.pageSize); }
+  @Get("billing-methods") billingMethods() { return this.subscriptions.billingConfiguration(); }
+  @Post("billing-methods") setBillingMethod(@Body() body: BillingMethodConfigDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.setBillingConfiguration(body.mode, body.isEnabled, req.auth!.user); }
   @Post("entitlements/overrides") @Roles(Role.SUPER_ADMIN) override(@Body() body: EntitlementOverrideDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.overrideEntitlement(body, req.auth!.user); }
 }
