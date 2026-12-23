@@ -6,7 +6,7 @@ export default function Home() {
       <nav className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5">
           <Link className="text-lg font-semibold tracking-tight" href="/">Departmental Exam Preparation Platform</Link>
-          <Link className="text-sm font-medium text-emerald-700 hover:underline" href="/about">About</Link>
+          <div className="flex items-center gap-5"><Link className="text-sm font-medium text-emerald-700 hover:underline" href="/subscriptions">Plans</Link><Link className="text-sm font-medium text-emerald-700 hover:underline" href="/about">About</Link></div>
         </div>
       </nav>
       <section className="mx-auto max-w-6xl px-6 py-24 sm:py-32">

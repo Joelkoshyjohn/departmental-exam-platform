@@ -19,6 +19,8 @@ AutoPay uses a Razorpay plan with `period: daily`, `interval: 60`, which is the 
 
 ## Customer API / Postman
 
+The responsive customer plans page at `/subscriptions` loads only globally enabled and plan-enabled payment methods. It opens hosted Razorpay Checkout and shows an explicit AutoPay consent checkbox before creating a recurring intent. The same flow can be exercised directly through Postman:
+
 1. Sign in as a verified customer and retain the session cookie and CSRF token.
 2. `GET /subscriptions/plans` shows methods enabled both by plan and global configuration.
 3. `POST /subscriptions/purchase-intents` with `{ "planId": "<current-plan-uuid>", "billingMode": "ONE_TIME" }`. Checkout amount is backend-calculated in paise from the current immutable plan version. Use the returned `checkout` object with Razorpay Checkout (`https://checkout.razorpay.com/v1/checkout.js`) and pass its public `keyId` and `orderId`; never send a client-chosen amount.
