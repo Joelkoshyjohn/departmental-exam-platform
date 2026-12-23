@@ -9,7 +9,7 @@ RAZORPAY_KEY_SECRET=...
 RAZORPAY_WEBHOOK_SECRET=...
 ```
 
-The API refuses keys not prefixed `rzp_test_` or any mode except `TEST`. The key secret and webhook secret are server only. Set the webhook URL to `https://<backend-host>/subscriptions/razorpay/webhook`, subscribe to `payment.captured`, `payment.failed`, `order.paid`, `subscription.charged`, `subscription.cancelled`, and `refund.processed`, and configure the same webhook secret. Razorpay retries are deduplicated by `x-razorpay-event-id`; raw request bytes are signature checked, and only event hashes/identifiers are persisted. Only full, provider-confirmed refunds mark a payment `REFUNDED` and revoke its linked entitlements. Partial refund accounting is deferred to Stage 7C.
+The API refuses keys not prefixed `rzp_test_` or any mode except `TEST`. The key secret and webhook secret are server only. Set the webhook URL to `https://<backend-host>/subscriptions/razorpay/webhook`, subscribe to `payment.captured`, `payment.failed`, `order.paid`, `subscription.charged`, `subscription.cancelled`, `refund.processed`, and `refund.failed`, and configure the same webhook secret. Razorpay retries are deduplicated by `x-razorpay-event-id`; raw request bytes are signature checked, and only event hashes/identifiers are persisted. Stage 7B could recognize a full provider-confirmed refund only; Stage 7C adds full and partial refund records. Refunds do not automatically revoke entitlements pending an approved product policy.
 
 ## Admin configuration
 
@@ -46,4 +46,4 @@ The 24-hour trial endpoint is unchanged and does not create payment details or a
 
 ## Stage 7C boundary
 
-No live payments are supported. Merchant settlement reconciliation, comprehensive refund operations, notification verification, production monitoring and finance-led reconciliation remain Stage 7C work. The refund webhook marks a provider-confirmed refund processed and revokes entitlements linked to the refunded payment; it does not initiate refunds or perform partial-refund accounting.
+No live payments are supported. Stage 7C adds payment history, receipts, full and partial refund workflow, reconciliation, and billing notifications. Live payment readiness, gateway-backed refund/reconciliation verification, settlement fees and adjustment accounting, and an approved policy for post-refund access remain pending.

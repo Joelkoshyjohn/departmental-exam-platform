@@ -12,11 +12,12 @@ import { PaymentGatewayReadiness } from "./payment-gateway";
 import { SubscriptionService } from "./subscription.service";
 import { SubscriptionEntitlementService } from "./entitlement.service";
 import { RazorpayApi } from "./razorpay.api";
+import { BillingNotificationService } from "./billing-notification.service";
 
 @Module({
   imports: [PrismaModule, AuthModule],
   controllers: [SubscriptionController, AdminSubscriptionController, AdminSubscriptionOperationsController, RazorpayWebhookController],
-  providers: [SubscriptionService, SubscriptionEntitlementService, MobileIdentityService, ConfiguredMobileOtpDeliveryService, PaymentGatewayReadiness, RazorpayApi, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
+  providers: [SubscriptionService, SubscriptionEntitlementService, BillingNotificationService, MobileIdentityService, ConfiguredMobileOtpDeliveryService, PaymentGatewayReadiness, RazorpayApi, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
   exports: [SubscriptionEntitlementService],
 })
 export class SubscriptionsModule {}

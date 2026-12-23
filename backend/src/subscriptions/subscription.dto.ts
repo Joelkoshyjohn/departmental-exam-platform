@@ -1,5 +1,5 @@
 import { Transform, Type } from "class-transformer";
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, Matches } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, Matches } from "class-validator";
 import { SubscriptionBillingMode } from "../generated/prisma/client";
 
 export class MobileVerificationDto {
@@ -25,6 +25,30 @@ export class VerifyPaymentDto {
   @IsString() @MaxLength(255) razorpay_order_id!: string;
   @IsString() @MaxLength(255) razorpay_payment_id!: string;
   @IsString() @Matches(/^[a-f0-9]{64}$/i) razorpay_signature!: string;
+}
+
+export class PaymentHistoryQueryDto {
+  @Type(() => Number) @IsInt() @Min(1) @Max(1000000) @IsOptional() page = 1;
+  @Type(() => Number) @IsInt() @Min(1) @Max(100) @IsOptional() pageSize = 20;
+}
+
+export class PaymentAdminQueryDto extends PaymentHistoryQueryDto {
+  @IsString() @MaxLength(200) @IsOptional() search?: string;
+  @IsEnum(SubscriptionBillingMode) @IsOptional() mode?: SubscriptionBillingMode;
+  @IsString() @Matches(/^(CREATED|PENDING|SUCCEEDED|FAILED|CANCELLED|REFUNDED)$/) @IsOptional() status?: string;
+  @IsDateString() @IsOptional() from?: string;
+  @IsDateString() @IsOptional() to?: string;
+  @IsString() @MaxLength(80) @IsOptional() packageCode?: string;
+}
+
+export class RefundRequestDto {
+  @Type(() => Number) @IsInt() @Min(1) @Max(10_000_000) amountPaise!: number;
+  @IsString() @MinLength(5) @MaxLength(1000) reason!: string;
+}
+
+export class ReconciliationRequestDto {
+  @IsDateString() from!: string;
+  @IsDateString() to!: string;
 }
 
 export class BillingMethodConfigDto {

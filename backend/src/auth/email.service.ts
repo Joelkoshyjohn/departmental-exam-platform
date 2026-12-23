@@ -35,6 +35,10 @@ export class EmailService {
     );
   }
 
+  async sendBillingNotification(email: string, subject: string, message: string): Promise<void> {
+    await this.sendMail(email, subject, message, `<p>${message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</p>`);
+  }
+
   async sendQuestionReportNotice(email: string, reportId: string, reason: string): Promise<void> {
     const origin = process.env.FRONTEND_URL ?? configuredWebOrigin();
     const base = new URL(origin);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { SubscriptionService } from "./subscription.service";
 import { RazorpayApi } from "./razorpay.api";
 
@@ -81,4 +81,40 @@ test("completed duplicate webhook IDs are acknowledged without repeating process
   const service = new SubscriptionService(prisma, new Gateway());
   const result = await service.acceptWebhook(raw, "signed", "event-duplicate");
   assert.deepEqual(result, { received: true, duplicate: true }); assert.equal(providerTouched, false);
+});
+
+test("refund requests use integer paise and cannot exceed the captured balance", async () => {
+  let reserved = 0; const created: any[] = [];
+  const payment = { id: "payment-row", status: "SUCCEEDED", gatewayPaymentId: "pay_verified", amountPaise: 10000, amountRefundedPaise: 0 };
+  const tx: any = {
+    $executeRaw: async () => 1,
+    subscriptionPaymentTransaction: { findUnique: async () => payment },
+    paymentRefund: { aggregate: async () => ({ _sum: { amountPaise: reserved } }), create: async ({ data }: any) => { reserved += data.amountPaise; created.push(data); return { id: "refund-row", ...data }; } },
+    adminAuditLog: { create: async () => ({}) },
+  };
+  const prisma: any = { $transaction: async (callback: any) => callback(tx) };
+  const service = new SubscriptionService(prisma, new RazorpayApi()); const admin: any = { id: "admin" };
+  await service.requestRefund(payment.id, 6000, "Customer request", admin);
+  await service.requestRefund(payment.id, 4000, "Remaining balance", admin);
+  await assert.rejects(service.requestRefund(payment.id, 1, "Over refund", admin), BadRequestException);
+  assert.equal(created.length, 2); assert.equal(created.reduce((sum, row) => sum + row.amountPaise, 0), 10000);
+});
+
+test("refund submission remains processing until provider status is fetched as processed", async () => {
+  const pendingRefund = { id: "local-refund", amountPaise: 5000, receipt: "stable-receipt", paymentTransactionId: "payment-row", status: "REQUESTED", requestedById: "requester", paymentTransaction: { id: "payment-row", subscriptionId: "sub-row", status: "SUCCEEDED", gatewayPaymentId: "pay_verified", amountPaise: 10000, amountRefundedPaise: 0, subscription: { customerId: "customer", plan: { package: { name: "Test" } } } } };
+  let providerStatus = "pending"; let savedStatus = "REQUESTED";
+  const tx: any = {
+    paymentRefund: { findUnique: async () => pendingRefund, findUniqueOrThrow: async () => ({ ...pendingRefund, status: savedStatus }), aggregate: async () => ({ _sum: { amountPaise: 0 } }), updateMany: async () => { savedStatus = "PROCESSING"; return { count: 1 }; }, update: async ({ data }: any) => { savedStatus = data.status ?? savedStatus; return { ...pendingRefund, ...data }; } },
+    subscriptionPaymentTransaction: { findUniqueOrThrow: async () => pendingRefund.paymentTransaction, update: async ({ data }: any) => ({ ...pendingRefund.paymentTransaction, ...data }) }, adminAuditLog: { create: async () => ({}) },
+  };
+  const prisma: any = { $transaction: async (callback: any) => callback(tx), paymentRefund: { findUnique: async () => ({ ...pendingRefund, status: savedStatus }), update: async ({ data }: any) => { savedStatus = data.status ?? savedStatus; return { ...pendingRefund, ...data, status: savedStatus }; } }, adminAuditLog: { create: async () => ({}) } };
+  class Gateway extends RazorpayApi { async fetchPaymentRefunds() { return { items: [] }; } async createRefund() { return { id: "rfnd_provider", payment_id: "pay_verified", amount: 5000, currency: "INR", status: providerStatus, receipt: "stable-receipt" }; } async fetchRefund() { return { id: "rfnd_provider", payment_id: "pay_verified", amount: 5000, currency: "INR", status: providerStatus, receipt: "stable-receipt" }; } }
+  const service = new SubscriptionService(prisma, new Gateway());
+  const requestedBy: any = { id: "requester" }; const approver: any = { id: "approver" };
+  await assert.rejects(service.approveRefund(pendingRefund.id, requestedBy), ForbiddenException);
+  const submitted = await service.approveRefund(pendingRefund.id, approver);
+  assert.equal(submitted.status, "PROCESSING"); assert.equal(submitted.providerStatus, "pending"); assert.equal(savedStatus, "PROCESSING");
+  providerStatus = "processed";
+  await service.retryRefund(pendingRefund.id, approver);
+  assert.equal(savedStatus, "PROCESSED");
 });

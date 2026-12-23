@@ -7,6 +7,10 @@ import { Client } from "pg";
 import { createApplication } from "../application";
 import { configuredWebOrigin, csrfCookieName, hashSecret, sessionCookieName } from "../auth/auth-cookies";
 import { PrismaService } from "../prisma/prisma.service";
+import { SubscriptionService } from "../subscriptions/subscription.service";
+import { RazorpayApi } from "../subscriptions/razorpay.api";
+import { BillingNotificationService } from "../subscriptions/billing-notification.service";
+import { ForbiddenException } from "@nestjs/common";
 
 test("customer examination workspaces, practice, mock security, scoring and ownership", { timeout: 300_000 }, async () => {
   const databaseUrl = process.env.DATABASE_URL;
@@ -141,6 +145,44 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     assert.equal(await db.subscriptionPlan.count({ where: { packageId: createdPackage.package.id, isCurrent: true } }), 1, "only one plan version remains current");
     const override = await post("/admin/subscriptions/entitlements/overrides", { customerId: customer.id, categoryId: category.id, durationDays: 2, reason: "Integration test override" }, superAuth); assert.equal(override.status, 201);
     assert.equal(await db.adminAuditLog.count({ where: { actorUserId: superAdmin.id, action: "subscription.entitlement.override.created" } }), 1, "super-admin override writes an audit record");
+    const paidSub = await db.customerSubscription.create({ data: { customerId: customer.id, planId: trialPackage.plans[0].id, billingMode: "ONE_TIME", status: "ACTIVE", amountPaise: 9900, paymentTransactions: { create: { mode: "ONE_TIME", status: "SUCCEEDED", amountPaise: 9900, gateway: "razorpay", gatewayPaymentId: `pay_stage7c_${randomUUID().replaceAll("-", "")}`, gatewayRef: `ref_stage7c_${randomUUID().replaceAll("-", "")}`, paymentMethod: "upi", capturedAt: new Date(), verifiedAt: new Date() } } }, include: { paymentTransactions: true } });
+    const payment = paidSub.paymentTransactions[0];
+    const ownPayments = await fetch(`${root}/subscriptions/transactions?page=1&pageSize=10`, { headers: headers(auth) }); assert.equal(ownPayments.status, 200); assert.ok((await ownPayments.json() as { items: Array<{ id: string }> }).items.some(item => item.id === payment.id));
+    const otherPayments = await fetch(`${root}/subscriptions/transactions?page=1&pageSize=10`, { headers: headers(otherAuth) }); assert.equal(otherPayments.status, 200); assert.ok(!(await otherPayments.json() as { items: Array<{ id: string }> }).items.some(item => item.id === payment.id));
+    assert.equal((await fetch(`${root}/admin/subscriptions/payments`, { headers: headers(auth) })).status, 403, "customers cannot access administrator payment reports");
+    const remoteRefunds: Array<{ id: string; payment_id: string; amount: number; currency: string; receipt: string; status: string }> = [];
+    class RefundGateway extends RazorpayApi {
+      async fetchPaymentRefunds(paymentId: string) { return { items: remoteRefunds.filter(row => row.payment_id === paymentId) }; }
+      async fetchSettlementRecon() { return { items: [] }; }
+      async createRefund(paymentId: string, amount: number, receipt: string) { const row = { id: `rfnd_${randomUUID().replaceAll("-", "")}`, payment_id: paymentId, amount, currency: "INR", receipt, status: "pending" }; remoteRefunds.push(row); return row; }
+      async fetchRefund(id: string) { return remoteRefunds.find(row => row.id === id)!; }
+      async fetchPayment(id: string) { const amountRefunded = remoteRefunds.filter(row => row.payment_id === id && row.status === "processed").reduce((sum, row) => sum + row.amount, 0); return { id, amount: id === payment.gatewayPaymentId ? 9900 : 10000, currency: "INR", status: id === payment.gatewayPaymentId && amountRefunded === 9900 ? "refunded" : "captured" }; }
+    }
+    const paymentService = new SubscriptionService(db, new RefundGateway());
+    const firstRefund = await paymentService.requestRefund(payment.id, 6000, "Customer duplicate payment request", admin);
+    const secondRefund = await paymentService.requestRefund(payment.id, 3900, "Remaining approved refund", admin);
+    await assert.rejects(paymentService.requestRefund(payment.id, 1, "Must not exceed captured amount", admin), /remaining refundable balance/);
+    await assert.rejects(paymentService.approveRefund(firstRefund.id, admin), ForbiddenException);
+    assert.equal((await paymentService.approveRefund(firstRefund.id, reviewer)).status, "PROCESSING");
+    assert.equal((await paymentService.approveRefund(secondRefund.id, reviewer)).status, "PROCESSING");
+    for (const remote of remoteRefunds) remote.status = "processed";
+    await paymentService.retryRefund(firstRefund.id, reviewer); await paymentService.retryRefund(secondRefund.id, reviewer);
+    const fullyRefunded = await db.subscriptionPaymentTransaction.findUniqueOrThrow({ where: { id: payment.id } });
+    assert.equal(fullyRefunded.amountRefundedPaise, 9900); assert.equal(fullyRefunded.status, "REFUNDED");
+    const concurrentPayment = await db.subscriptionPaymentTransaction.create({ data: { subscriptionId: paidSub.id, mode: "ONE_TIME", status: "SUCCEEDED", amountPaise: 10000, gateway: "razorpay", gatewayPaymentId: `pay_concurrent_${randomUUID().replaceAll("-", "")}`, gatewayRef: `ref_concurrent_${randomUUID().replaceAll("-", "")}`, capturedAt: new Date(), verifiedAt: new Date() } });
+    const concurrentRefunds = await Promise.allSettled([paymentService.requestRefund(concurrentPayment.id, 7000, "Concurrent refund A", admin), paymentService.requestRefund(concurrentPayment.id, 7000, "Concurrent refund B", admin)]);
+    assert.equal(concurrentRefunds.filter(result => result.status === "fulfilled").length, 1, "concurrent requests cannot reserve more than the captured balance");
+    assert.equal(await db.paymentRefund.count({ where: { paymentTransactionId: concurrentPayment.id } }), 1);
+    const reconciliation = await paymentService.runReconciliation(new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString(), superAdmin);
+    assert.equal(reconciliation.localPaymentsChecked, 2); assert.equal(reconciliation.discrepancies, 0, "verified provider amount and full refund reconcile with local records");
+    const sentSubjects: string[] = [];
+    const noticeService = new BillingNotificationService(db, { sendBillingNotification: async (_email: string, subject: string) => { sentSubjects.push(subject); } } as any);
+    await noticeService.enqueue(customer.id, "PAYMENT_SUCCEEDED", `integration:${payment.id}:success`, "Payment confirmed", "Synthetic integration notification.", paidSub.id, payment.id);
+    await noticeService.enqueue(customer.id, "PAYMENT_SUCCEEDED", `integration:${payment.id}:success`, "Payment confirmed", "Synthetic integration notification.", paidSub.id, payment.id);
+    await noticeService.processDue();
+    assert.equal(sentSubjects.filter(subject => subject === "Payment confirmed").length, 1, "notification dedupe sends the same in-app notice once");
+    assert.equal((await noticeService.markRead(other.id, (await db.billingNotification.findFirstOrThrow({ where: { dedupeKey: `integration:${payment.id}:success` } })).id)).count, 0, "customers cannot change another customer's notice");
+    assert.equal((await noticeService.markRead(customer.id, (await db.billingNotification.findFirstOrThrow({ where: { dedupeKey: `integration:${payment.id}:success` } })).id)).count, 1);
     assert.equal((await fetch(`${root}/examination-attempts/${practice.id}`, { headers: headers(otherAuth) })).status, 404);
   } catch (error) {
     console.error("Examination integration assertion failed", error);

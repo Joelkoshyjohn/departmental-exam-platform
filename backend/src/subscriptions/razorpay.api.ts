@@ -25,11 +25,11 @@ export class RazorpayApi {
     const actual = Buffer.from(signature, "hex");
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   }
-  async request(path: string, method = "GET", body?: Json): Promise<Json> {
+  async request(path: string, method = "GET", body?: Json, extraHeaders: Record<string, string> = {}): Promise<Json> {
     if (!this.configured()) throw new ServiceUnavailableException("Test payment gateway is not configured");
     const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString("base64");
     try {
-      const response = await fetch(`https://api.razorpay.com/v1${path}`, { method, headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(12_000) });
+      const response = await fetch(`https://api.razorpay.com/v1${path}`, { method, headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json", ...extraHeaders }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(12_000) });
       const value = await response.json().catch(() => ({})) as Json;
       if (!response.ok) throw new Error("provider rejected request");
       return value;
@@ -41,6 +41,9 @@ export class RazorpayApi {
   fetchOrder(id: string) { return this.request(`/orders/${encodeURIComponent(id)}`); }
   fetchPayment(id: string) { return this.request(`/payments/${encodeURIComponent(id)}`); }
   fetchRefund(id: string) { return this.request(`/refunds/${encodeURIComponent(id)}`); }
+  createRefund(paymentId: string, amountPaise: number, receipt: string) { return this.request(`/payments/${encodeURIComponent(paymentId)}/refund`, "POST", { amount: amountPaise, receipt, speed: "normal", notes: { platform: "departmental-exam" } }); }
+  fetchPaymentRefunds(paymentId: string) { return this.request(`/payments/${encodeURIComponent(paymentId)}/refunds?count=100`); }
+  fetchSettlementRecon(year: number, month: number, day?: number, skip = 0) { return this.request(`/settlements/recon/combined?year=${year}&month=${String(month).padStart(2, "0")}${day ? `&day=${String(day).padStart(2, "0")}` : ""}&count=1000&skip=${skip}`); }
   fetchSubscription(id: string) { return this.request(`/subscriptions/${encodeURIComponent(id)}`); }
   cancelSubscription(id: string) { return this.request(`/subscriptions/${encodeURIComponent(id)}/cancel`, "POST", { cancel_at_cycle_end: 1 }); }
 }

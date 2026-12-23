@@ -1,3 +1,5 @@
+import SubscriptionAdmin from "../subscriptions-admin";
+
 const sections: Record<string, string> = {
   customers: "Customers",
   "question-bank": "Question bank",
@@ -13,6 +15,7 @@ export function generateStaticParams() {
 
 export default async function AdminSectionPage({ params }: PageProps<"/admin/[section]">) {
   const { section } = await params;
+  if (section === "subscriptions") return <SubscriptionAdmin api={process.env.AUTH_API_URL ?? "http://localhost:4000"} />;
   const title = sections[section] ?? "Admin module";
   return (
     <section>
