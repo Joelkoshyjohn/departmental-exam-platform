@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "ts-node src/main.ts",
     "build": "prisma generate && tsc -p tsconfig.build.json",
-    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js dist/auth/auth.password-reset.spec.js dist/auth/totp.spec.js dist/admin/admin.mfa.spec.js dist/admin/question-bank-import.spec.js dist/admin/question-bank-import.service.spec.js dist/admin/document-security.spec.js dist/admin/question-bank-workflow.spec.js dist/admin/question-corrections.spec.js",
-    "test:integration": "npm run build && node --test --test-concurrency=1 dist/auth/auth.integration.spec.js dist/admin/question-bank.integration.spec.js dist/admin/question-bank-import.integration.spec.js dist/admin/clamav.integration.spec.js dist/admin/question-bank-workflow.integration.spec.js dist/admin/question-corrections.integration.spec.js",
+    "test": "npm run build && node --test dist/auth/auth.register.spec.js dist/auth/auth.login.spec.js dist/auth/auth.email-verification.spec.js dist/auth/auth.password-reset.spec.js dist/auth/totp.spec.js dist/admin/admin.mfa.spec.js dist/admin/question-bank-import.spec.js dist/admin/question-bank-import.service.spec.js dist/admin/document-security.spec.js dist/admin/question-bank-workflow.spec.js dist/admin/question-corrections.spec.js dist/exams/entitlement.service.spec.js",
+    "test:integration": "npm run build && node --test --test-concurrency=1 dist/auth/auth.integration.spec.js dist/admin/question-bank.integration.spec.js dist/admin/question-bank-import.integration.spec.js dist/admin/clamav.integration.spec.js dist/admin/question-bank-workflow.integration.spec.js dist/admin/question-corrections.integration.spec.js dist/exams/exams.integration.spec.js",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:migrate:dev": "prisma migrate dev",

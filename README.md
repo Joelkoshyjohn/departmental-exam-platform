@@ -97,6 +97,10 @@ Use `__Host-dep_csrf` instead of `dep_csrf` when testing production HTTPS settin
 
 The app provides TOTP-based login and enrollment, not an automated account recovery channel. A verified administrator who loses both their authenticator and all recovery codes must contact an authorized server operator for the audited reset procedure. Keep the encryption key backed up through the operator's secret-management process.
 
+## Stage 5 customer examination engine
+
+The NestJS backend provides authenticated dynamic examination workspaces/catalogs, published free-sample paper discovery, saved practice and timed mock attempts, bilingual answer presentation, review markers, resume, server-side scoring, result history and owned result review. Attempt questions reference immutable Question Bank versions, and paper scoring rules are snapshotted when the attempt starts. Mock answers stay hidden until submission. Premium attempts fail closed because subscription entitlements are not implemented. KSR Higher and Lower appear under the `KSR` workspace while retaining their original exam/category identifiers. See the [Stage 5 examination API and Postman guide](docs/stage5-examination-api.md) and [SRS request mapping](docs/srs-requirement-mapping.md). The additive migration `20261223060000_customer_examination_engine_stage5` has been applied to the development PostgreSQL database through the existing SSH tunnel; use `cd backend && npm run db:migrate:deploy` for other environments.
+
 ## Question Bank CMS Stage 1
 
 The private administrative CMS backend provides configurable seeded categories (KSR Higher, KSR Lower, KFC, KTC, MOP and Accounts & Audit), exams, subjects, topics, examination papers, paper-specific scoring policies and manual draft questions. It stores source-document metadata, answer-key references, original question numbers, Unicode text, four ordered options, booklet-specific option mappings, and lifecycle/version foundations. Published question versions and their options/mappings are protected by PostgreSQL immutability triggers. Records use archival; no permanent deletion API exists.
