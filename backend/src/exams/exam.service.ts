@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
-import { Prisma, ContentLanguage, ExamAttemptMode, ExamAttemptStatus, QuestionAccessTier, QuestionLifecycle, QuestionSourceDisposition } from "../generated/prisma/client";
+import { Prisma, ContentLanguage, ExamAttemptMode, ExamAttemptStatus, MistakeStatus, QuestionAccessTier, QuestionLifecycle, QuestionSourceDisposition, RevisionSessionSource } from "../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { FreeOnlyEntitlementService } from "./entitlement.service";
 import { StartAttemptDto } from "./exam.dto";
@@ -62,16 +62,73 @@ export class ExamService {
   async workspace(examId: string, customerId: string) {
     const exam = await this.prisma.exam.findFirst({ where: { id: examId, archivedAt: null, category: { isActive: true, archivedAt: null } }, select: { id: true, name: true, code: true } });
     if (!exam) throw new NotFoundException("Examination not found");
-    const [papers, questionCount, attempts, answered] = await Promise.all([
-      this.prisma.examinationPaper.count({ where: { archivedAt: null, subject: { archivedAt: null, examId }, questions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, archivedAt: null, withdrawnAt: null, sourceDisposition: QuestionSourceDisposition.ACTIVE, versions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null }, accessTier: QuestionAccessTier.FREE_SAMPLE } } } } } }),
-      this.prisma.questionVersion.count({ where: { ...publishedWhere, accessTier: QuestionAccessTier.FREE_SAMPLE, question: { ...publishedWhere.question, paper: { ...publishedWhere.question.paper, subject: { examId, archivedAt: null } } } } }),
-      this.prisma.examAttempt.count({ where: { customerId, examId, status: ExamAttemptStatus.COMPLETED } }),
-      this.prisma.attemptQuestion.count({ where: { attempt: { customerId, examId }, answeredAt: { not: null } } }),
+    const eligibleQuestionWhere = { ...publishedWhere, accessTier: QuestionAccessTier.FREE_SAMPLE, question: { ...publishedWhere.question, paper: { ...publishedWhere.question.paper, subject: { examId, archivedAt: null } } } };
+    const [availablePapers, availableQuestions, aggregate] = await Promise.all([
+      this.prisma.examinationPaper.count({ where: { archivedAt: null, subject: { archivedAt: null, examId }, questions: { some: publishedQuestionWhere } } }),
+      this.prisma.questionVersion.count({ where: eligibleQuestionWhere }),
+      this.prisma.$queryRaw<Array<{ totalAttempts: bigint; completedAttempts: bigint; unfinishedAttempts: bigint; answeredQuestions: bigint; correctAnswers: bigint; incorrectAnswers: bigint; completedPapers: bigint; questionsAttempted: bigint }>>(Prisma.sql`
+        SELECT COUNT(DISTINCT ea."id")::bigint AS "totalAttempts",
+          COUNT(DISTINCT ea."id") FILTER (WHERE ea."status" IN ('COMPLETED','EXPIRED'))::bigint AS "completedAttempts",
+          COUNT(DISTINCT ea."id") FILTER (WHERE ea."status" = 'IN_PROGRESS')::bigint AS "unfinishedAttempts",
+          COUNT(aq."id") FILTER (WHERE aq."selectedOptionKey" IS NOT NULL)::bigint AS "answeredQuestions",
+          COUNT(aq."id") FILTER (WHERE aq."isCorrect" = TRUE)::bigint AS "correctAnswers",
+          COUNT(aq."id") FILTER (WHERE aq."isCorrect" = FALSE)::bigint AS "incorrectAnswers",
+          COUNT(DISTINCT ea."paperId") FILTER (WHERE ea."status" = 'COMPLETED' AND ea."isFullPaper" = TRUE AND ea."paperId" IS NOT NULL)::bigint AS "completedPapers",
+          COUNT(DISTINCT q."id") FILTER (WHERE aq."selectedOptionKey" IS NOT NULL AND EXISTS (
+            SELECT 1 FROM "QuestionVersion" cv WHERE cv."questionId" = q."id" AND cv."lifecycle" = 'PUBLISHED' AND cv."accessTier" = 'FREE_SAMPLE' AND cv."publishedAt" IS NOT NULL
+          ))::bigint AS "questionsAttempted"
+        FROM "ExamAttempt" ea
+        LEFT JOIN "AttemptQuestion" aq ON aq."attemptId" = ea."id"
+        LEFT JOIN "QuestionVersion" av ON av."id" = aq."questionVersionId"
+        LEFT JOIN "Question" q ON q."id" = av."questionId"
+        WHERE ea."customerId" = ${customerId}::uuid AND ea."examId" = ${examId}::uuid
+      `),
     ]);
-    const completedResults = await this.prisma.examAttempt.findMany({ where: { customerId, examId, status: ExamAttemptStatus.COMPLETED }, select: { correctCount: true, deletedCount: true, questions: { select: { id: true } } } });
-    const total = completedResults.reduce((n, x) => n + x.questions.length - (x.deletedCount ?? 0), 0);
-    const correct = completedResults.reduce((n, x) => n + (x.correctCount ?? 0), 0);
-    return { exam, stats: { availablePapers: papers, availableQuestions: questionCount, completedExams: attempts, answeredQuestions: answered, accuracyPercent: total ? Number((100 * correct / total).toFixed(2)) : null } };
+    const [bookmarks, unresolvedMistakes, recentActivity] = await Promise.all([
+      this.prisma.customerBookmark.count({ where: { customerId, question: { paper: { subject: { examId } } } } }),
+      this.prisma.customerMistake.count({ where: { customerId, status: MistakeStatus.UNRESOLVED, question: { lifecycle: QuestionLifecycle.PUBLISHED, archivedAt: null, withdrawnAt: null, sourceDisposition: QuestionSourceDisposition.ACTIVE, paper: { subject: { examId }, archivedAt: null }, versions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null }, accessTier: QuestionAccessTier.FREE_SAMPLE } } } } }),
+      this.prisma.examAttempt.findMany({ where: { customerId, examId }, orderBy: { updatedAt: "desc" }, take: 5, select: { id: true, paperId: true, mode: true, revisionSource: true, status: true, startedAt: true, completedAt: true, updatedAt: true, totalScore: true, correctCount: true, incorrectCount: true } }),
+    ]);
+    const stats = aggregate[0];
+    const correctAnswers = Number(stats?.correctAnswers ?? 0n); const incorrectAnswers = Number(stats?.incorrectAnswers ?? 0n); const scoredAnswers = correctAnswers + incorrectAnswers;
+    const questionsAttempted = Number(stats?.questionsAttempted ?? 0n);
+    return { exam, stats: { availablePapers, availableQuestions, completedPapers: Number(stats?.completedPapers ?? 0n), totalAttempts: Number(stats?.totalAttempts ?? 0n), completedAttempts: Number(stats?.completedAttempts ?? 0n), unfinishedAttempts: Number(stats?.unfinishedAttempts ?? 0n), answeredQuestions: Number(stats?.answeredQuestions ?? 0n), questionsAttempted, correctAnswers, incorrectAnswers, accuracyPercent: scoredAnswers ? Number((100 * correctAnswers / scoredAnswers).toFixed(2)) : null, completionPercent: availableQuestions ? Number((100 * Math.min(questionsAttempted, availableQuestions) / availableQuestions).toFixed(2)) : null, savedBookmarks: bookmarks, unresolvedMistakes, recentActivity } };
+  }
+
+  async workspaceGroup(workspaceCode: string, customerId: string) {
+    const code = workspaceCode.toUpperCase();
+    const categories = await this.prisma.examCategory.findMany({ where: { isActive: true, archivedAt: null, ...(code === "KSR" ? { code: { in: ["KSR_HIGHER", "KSR_LOWER"] } } : { code }) }, select: { exams: { where: { archivedAt: null }, select: { id: true, code: true, name: true } } } });
+    const exams = categories.flatMap(category => category.exams);
+    if (!exams.length) throw new NotFoundException("Examination workspace not found");
+    const workspaces = await Promise.all(exams.map(exam => this.workspace(exam.id, customerId)));
+    const combined = workspaces.reduce<Record<string, number>>((totals, workspace) => {
+      for (const [key, value] of Object.entries(workspace.stats)) if (typeof value === "number") totals[key] = (totals[key] ?? 0) + value;
+      return totals;
+    }, {});
+    const scored = combined.correctAnswers + combined.incorrectAnswers;
+    combined.accuracyPercent = scored ? Number((100 * combined.correctAnswers / scored).toFixed(2)) : 0;
+    combined.completionPercent = combined.availableQuestions ? Number((100 * Math.min(combined.questionsAttempted, combined.availableQuestions) / combined.availableQuestions).toFixed(2)) : 0;
+    return { workspaceCode: code, exams: workspaces, stats: combined };
+  }
+
+  async topicPerformance(examId: string, customerId: string) {
+    const exam = await this.prisma.exam.findFirst({ where: { id: examId, archivedAt: null, category: { isActive: true, archivedAt: null } }, select: { id: true } });
+    if (!exam) throw new NotFoundException("Examination not found");
+    const rows = await this.prisma.$queryRaw<Array<{ topicId: string; topicName: string; eligibleQuestions: bigint; correctAnswers: bigint; incorrectAnswers: bigint }>>(Prisma.sql`
+      SELECT t."id" AS "topicId", t."name" AS "topicName", COUNT(DISTINCT q."id")::bigint AS "eligibleQuestions",
+        COUNT(DISTINCT aq."id") FILTER (WHERE ea."id" IS NOT NULL AND aq."isCorrect" = TRUE)::bigint AS "correctAnswers",
+        COUNT(DISTINCT aq."id") FILTER (WHERE ea."id" IS NOT NULL AND aq."isCorrect" = FALSE)::bigint AS "incorrectAnswers"
+      FROM "Topic" t JOIN "Subject" s ON s."id" = t."subjectId"
+      LEFT JOIN "QuestionTopic" qt ON qt."topicId" = t."id"
+      LEFT JOIN "Question" q ON q."id" = qt."questionId" AND q."lifecycle" = 'PUBLISHED' AND q."archivedAt" IS NULL AND q."withdrawnAt" IS NULL AND q."sourceDisposition" = 'ACTIVE'
+        AND EXISTS (SELECT 1 FROM "QuestionVersion" cv WHERE cv."questionId" = q."id" AND cv."lifecycle" = 'PUBLISHED' AND cv."publishedAt" IS NOT NULL AND cv."accessTier" = 'FREE_SAMPLE')
+      LEFT JOIN "QuestionVersion" av ON av."questionId" = q."id"
+      LEFT JOIN "AttemptQuestion" aq ON aq."questionVersionId" = av."id"
+      LEFT JOIN "ExamAttempt" ea ON ea."id" = aq."attemptId" AND ea."customerId" = ${customerId}::uuid AND ea."examId" = ${examId}::uuid AND ea."status" IN ('COMPLETED','EXPIRED')
+      WHERE s."examId" = ${examId}::uuid AND s."archivedAt" IS NULL AND t."archivedAt" IS NULL
+      GROUP BY t."id", t."name" ORDER BY t."name"
+    `);
+    return rows.map(row => { const correctAnswers = Number(row.correctAnswers); const incorrectAnswers = Number(row.incorrectAnswers); const scored = correctAnswers + incorrectAnswers; return { topicId: row.topicId, topicName: row.topicName, eligibleQuestions: Number(row.eligibleQuestions), correctAnswers, incorrectAnswers, accuracyPercent: scored ? Number((100 * correctAnswers / scored).toFixed(2)) : null }; });
   }
 
   async papers(examId: string, query: { year?: number; session?: string; subjectId?: string; topicId?: string; paperCode?: string }) {
@@ -83,7 +140,7 @@ export class ExamService {
     return withCounts.filter(paper => paper.questionCount > 0);
   }
 
-  async start(customerId: string, examId: string, mode: ExamAttemptMode, input: StartAttemptDto) {
+  async start(customerId: string, examId: string, mode: ExamAttemptMode, input: StartAttemptDto, revision: { source?: RevisionSessionSource; topicId?: string; versionIds?: string[] } = {}) {
     const exam = await this.prisma.exam.findFirst({ where: { id: examId, archivedAt: null, category: { isActive: true, archivedAt: null } }, select: { id: true } });
     if (!exam) throw new NotFoundException("Examination not found");
     if (input.bookletCode && !input.paperId) throw new BadRequestException("bookletCode requires paperId");
@@ -94,7 +151,7 @@ export class ExamService {
       if (input.bookletCode && !paper.booklets.some(booklet => booklet.code === input.bookletCode)) throw new NotFoundException("Booklet not found for this paper");
     }
     const versions = await this.prisma.questionVersion.findMany({
-      where: { ...publishedWhere, question: { ...publishedWhere.question, paper: { ...publishedWhere.question.paper, subject: { examId, archivedAt: null }, ...(input.paperId ? { id: input.paperId } : {}) } } },
+      where: { ...publishedWhere, ...(revision.versionIds ? { id: { in: revision.versionIds } } : {}), question: { ...publishedWhere.question, paper: { ...publishedWhere.question.paper, subject: { examId, archivedAt: null }, ...(input.paperId ? { id: input.paperId } : {}) } } },
       orderBy: [{ question: { paper: { paperYear: "desc" } } }, { question: { originalQuestionNumber: "asc" } }],
       include: { question: { select: { id: true, originalQuestionNumber: true, sourceDisposition: true, paper: { select: { id: true, paperCode: true, scoringPolicy: true } } } }, options: { orderBy: { originalOrder: "asc" } }, bookletMappings: input.bookletCode ? { where: { paperBooklet: { code: input.bookletCode } } } : false },
     });
@@ -104,7 +161,10 @@ export class ExamService {
     if (!eligible.length) throw new ForbiddenException("Premium content is unavailable");
     if (input.bookletCode && eligible.some(version => !version.bookletMappings.length)) throw new BadRequestException("Booklet question mappings are incomplete");
     const ordered = input.bookletCode ? [...eligible].sort((a, b) => a.bookletMappings[0].originalQuestionNumber.localeCompare(b.bookletMappings[0].originalQuestionNumber, "en", { numeric: true })) : eligible;
-    const selected = input.paperId ? ordered.slice(0, input.questionCount ?? ordered.length) : shuffle(eligible).slice(0, input.questionCount ?? Math.min(50, eligible.length));
+    const selected = revision.versionIds
+      ? revision.versionIds.map(id => eligible.find(version => version.id === id)).filter((version): version is typeof eligible[number] => Boolean(version)).slice(0, input.questionCount ?? revision.versionIds.length)
+      : input.paperId ? ordered.slice(0, input.questionCount ?? ordered.length) : shuffle(eligible).slice(0, input.questionCount ?? Math.min(50, eligible.length));
+    if (!selected.length || revision.versionIds && selected.length !== Math.min(revision.versionIds.length, input.questionCount ?? revision.versionIds.length)) throw new NotFoundException("No eligible questions are available for this revision session");
     for (const version of selected) await this.entitlements.assertCanAccess(customerId, version.accessTier!);
     const scoringSnapshot = selected.map(v => ({ questionVersionId: v.id, questionId: v.question.id, paperId: v.question.paper.id, correctMarks: v.question.paper.scoringPolicy?.correctMarks.toFixed(3) ?? "0.000", incorrectMarks: v.question.paper.scoringPolicy?.incorrectMarks.toFixed(3) ?? "0.000", unansweredMarks: v.question.paper.scoringPolicy?.unansweredMarks.toFixed(3) ?? "0.000", accessTier: v.accessTier }));
     if (selected.some(v => !v.question.paper.scoringPolicy)) throw new BadRequestException("Every selected paper requires a scoring policy");
@@ -112,7 +172,8 @@ export class ExamService {
     const duration = Number(process.env.MOCK_EXAM_DURATION_MINUTES ?? 120);
     if (!Number.isInteger(duration) || duration < 1 || duration > 360) throw new BadRequestException("Mock exam duration configuration is invalid");
     const deadlineAt = mode === ExamAttemptMode.MOCK ? new Date(startedAt.getTime() + duration * 60_000) : null;
-    const created = await this.prisma.examAttempt.create({ data: { customerId, examId, paperId: input.paperId ?? null, mode, language: input.language ?? ContentLanguage.EN, startedAt, deadlineAt, scoringSnapshot, questions: { create: selected.map((v, index) => ({ questionVersionId: v.id, position: index + 1, optionOrder: (input.bookletCode ? v.bookletMappings[0].optionOrder : v.options.map(o => o.optionKey)) as Prisma.InputJsonValue })) } }, include: { questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: { orderBy: { originalOrder: "asc" } } } } } } } });
+    const fullPaper = !!input.paperId && selected.length === eligible.length;
+    const created = await this.prisma.examAttempt.create({ data: { customerId, examId, paperId: input.paperId ?? null, mode, revisionSource: revision.source ?? (input.paperId ? RevisionSessionSource.PAPER : RevisionSessionSource.RANDOM), revisionTopicId: revision.topicId ?? null, isFullPaper: fullPaper, language: input.language ?? ContentLanguage.EN, startedAt, deadlineAt, scoringSnapshot, questions: { create: selected.map((v, index) => ({ questionVersionId: v.id, position: index + 1, optionOrder: (input.bookletCode ? v.bookletMappings[0].optionOrder : v.options.map(o => o.optionKey)) as Prisma.InputJsonValue })) } }, include: { questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: { orderBy: { originalOrder: "asc" } } } } } } } });
     return this.serializeAttempt(created, false);
   }
 
@@ -208,6 +269,18 @@ export class ExamService {
           return this.serializeAttempt(latest, true);
         }
         for (const row of questionResults) await tx.attemptQuestion.update({ where: { id: row.id }, data: { isCorrect: row.isCorrect, awardedScore: row.awardedScore, revealedAt: now } });
+        for (const row of questionResults) {
+          if (row.questionVersion.question.sourceDisposition === QuestionSourceDisposition.DELETED || !row.selectedOptionKey) continue;
+          if (row.isCorrect) {
+            await tx.customerMistake.updateMany({ where: { customerId, questionId: row.questionVersion.questionId, status: MistakeStatus.UNRESOLVED }, data: { status: MistakeStatus.RESOLVED, resolvedAt: now } });
+          } else {
+            await tx.customerMistake.upsert({
+              where: { customerId_questionId: { customerId, questionId: row.questionVersion.questionId } },
+              create: { customerId, questionId: row.questionVersion.questionId, status: MistakeStatus.UNRESOLVED, lastIncorrectAttemptQuestionId: row.id, lastIncorrectAt: now, resolvedAt: null },
+              update: { status: MistakeStatus.UNRESOLVED, lastIncorrectAttemptQuestionId: row.id, lastIncorrectAt: now, resolvedAt: null },
+            });
+          }
+        }
         return this.serializeAttempt({ ...attempt, status, completedAt: now, totalScore: fixedMills(score), maximumScore: fixedMills(max), correctCount: correct, incorrectCount: incorrect, skippedCount: skipped, deletedCount: deleted, accuracyPercent: total ? fixedMills(Math.round(correct * 100_000 / total)) : "0.000", durationSeconds, questions: questionResults }, true);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {

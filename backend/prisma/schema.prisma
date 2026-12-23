@@ -117,6 +117,20 @@ enum ExamAttemptStatus {
   EXPIRED
 }
 
+enum MistakeStatus {
+  UNRESOLVED
+  RESOLVED
+}
+
+enum RevisionSessionSource {
+  PAPER
+  RANDOM
+  TOPIC
+  UNATTEMPTED
+  BOOKMARKS
+  MISTAKES
+}
+
 model User {
   id                        String                 @id @default(uuid()) @db.Uuid
   name                      String
@@ -150,6 +164,8 @@ model User {
   resolvedQuestionReports   QuestionErrorReport[]  @relation("QuestionReportResolver")
   preparedQuestionVersions  QuestionVersion[]      @relation("QuestionVersionPreparer")
   examAttempts              ExamAttempt[]
+  bookmarks                 CustomerBookmark[]
+  mistakes                  CustomerMistake[]
 }
 
 model Session {
@@ -306,6 +322,7 @@ model Topic {
   subject     Subject         @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   createdBy   User            @relation("TopicCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   questions   QuestionTopic[]
+  revisionAttempts ExamAttempt[]
 
   @@unique([subjectId, code])
   @@index([archivedAt])
@@ -409,6 +426,8 @@ model Question {
   createdBy              User                      @relation("QuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   versions               QuestionVersion[]
   reports                QuestionErrorReport[]
+  bookmarks              CustomerBookmark[]
+  mistakes               CustomerMistake[]
   topics                 QuestionTopic[]
   importBatch            ImportBatch?              @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
 
@@ -464,6 +483,7 @@ model QuestionVersion {
   bookletMappings        BookletQuestionMapping[]
   reviewEvents           QuestionReviewEvent[]
   attemptQuestions       AttemptQuestion[]
+  bookmarks              CustomerBookmark[]
 
   @@unique([questionId, version])
   @@index([lifecycle])
@@ -553,6 +573,9 @@ model ExamAttempt {
   examId            String            @db.Uuid
   paperId           String?           @db.Uuid
   mode              ExamAttemptMode
+  revisionSource    RevisionSessionSource @default(RANDOM)
+  revisionTopicId   String?           @db.Uuid
+  isFullPaper       Boolean           @default(false)
   status            ExamAttemptStatus @default(IN_PROGRESS)
   language          ContentLanguage   @default(EN)
   startedAt         DateTime          @default(now())
@@ -572,11 +595,13 @@ model ExamAttempt {
   customer          User              @relation(fields: [customerId], references: [id], onDelete: Restrict)
   exam              Exam              @relation(fields: [examId], references: [id], onDelete: Restrict)
   paper             ExaminationPaper? @relation(fields: [paperId], references: [id], onDelete: Restrict)
+  revisionTopic     Topic?            @relation(fields: [revisionTopicId], references: [id], onDelete: Restrict)
   questions         AttemptQuestion[]
 
   @@index([customerId, status, startedAt])
   @@index([examId, customerId, completedAt])
   @@index([paperId, status])
+  @@index([customerId, examId, revisionSource, completedAt])
 }
 
 model AttemptQuestion {
@@ -595,10 +620,46 @@ model AttemptQuestion {
   updatedAt         DateTime        @updatedAt
   attempt           ExamAttempt     @relation(fields: [attemptId], references: [id], onDelete: Restrict)
   questionVersion   QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+  mistakeResolution CustomerMistake?
 
   @@unique([attemptId, position])
   @@unique([attemptId, questionVersionId])
   @@index([questionVersionId])
+}
+
+model CustomerBookmark {
+  id             String          @id @default(uuid()) @db.Uuid
+  customerId     String          @db.Uuid
+  questionId     String          @db.Uuid
+  savedVersionId String          @db.Uuid
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  customer       User            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  question       Question        @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  savedVersion   QuestionVersion @relation(fields: [savedVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([customerId, questionId])
+  @@index([customerId, createdAt])
+  @@index([questionId])
+}
+
+model CustomerMistake {
+  id                            String        @id @default(uuid()) @db.Uuid
+  customerId                    String        @db.Uuid
+  questionId                    String        @db.Uuid
+  status                        MistakeStatus @default(UNRESOLVED)
+  lastIncorrectAttemptQuestionId String?       @unique @db.Uuid
+  lastIncorrectAt               DateTime      @default(now())
+  resolvedAt                    DateTime?
+  createdAt                     DateTime      @default(now())
+  updatedAt                     DateTime      @updatedAt
+  customer                      User          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  question                      Question      @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  lastIncorrectAttemptQuestion  AttemptQuestion? @relation(fields: [lastIncorrectAttemptQuestionId], references: [id], onDelete: Restrict)
+
+  @@unique([customerId, questionId])
+  @@index([customerId, status, lastIncorrectAt])
+  @@index([questionId, status])
 }
 
 model ImportBatch {

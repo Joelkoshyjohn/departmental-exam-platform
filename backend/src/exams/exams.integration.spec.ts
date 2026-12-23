@@ -8,7 +8,7 @@ import { createApplication } from "../application";
 import { configuredWebOrigin, csrfCookieName, hashSecret, sessionCookieName } from "../auth/auth-cookies";
 import { PrismaService } from "../prisma/prisma.service";
 
-test("customer examination workspaces, practice, mock security, scoring and ownership", { timeout: 180_000 }, async () => {
+test("customer examination workspaces, practice, mock security, scoring and ownership", { timeout: 300_000 }, async () => {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is required");
   const schema = `stage5_${randomBytes(6).toString("hex")}`;
@@ -20,13 +20,14 @@ test("customer examination workspaces, practice, mock security, scoring and owne
   try {
     const migration = spawnSync(process.execPath, [join(process.cwd(), "node_modules", "prisma", "build", "index.js"), "migrate", "deploy"], { cwd: process.cwd(), env: process.env, encoding: "utf8", timeout: 90_000 });
     assert.equal(migration.status, 0, migration.stderr || migration.stdout);
-    app = await createApplication(); await app.listen(0, "127.0.0.1");
+    app = await createApplication(); app.useLogger(false); await app.listen(0, "127.0.0.1");
     const db = app.get(PrismaService);
     const admin = await actor(db, "author", "ADMIN"); const reviewer = await actor(db, "reviewer", "ADMIN"); const customer = await actor(db, "customer", "CUSTOMER"); const other = await actor(db, "other", "CUSTOMER");
     const auth = await session(db, customer.id); const otherAuth = await session(db, other.id); const adminAuth = await session(db, admin.id, true); const reviewerAuth = await session(db, reviewer.id, true);
     const category = await db.examCategory.findUniqueOrThrow({ where: { code: "KSR_HIGHER" } });
     const exam = await db.exam.create({ data: { categoryId: category.id, code: `STAGE5-${randomUUID().slice(0, 7)}`, name: "Synthetic customer exam", createdById: admin.id } });
     const subject = await db.subject.create({ data: { examId: exam.id, code: "GEN", name: "General", createdById: admin.id } });
+    const topic = await db.topic.create({ data: { subjectId: subject.id, code: "TOPIC-1", name: "Synthetic Topic", createdById: admin.id } });
     const source = await sourceDocument(db, admin.id, "question"); const answerSource = await sourceDocument(db, admin.id, "answer");
     const paper = await db.examinationPaper.create({ data: { subjectId: subject.id, paperYear: 2025, session: "Main", paperCode: "P1", answerKeyType: "FINAL", sourceDocumentId: source.id, answerKeyDocumentId: answerSource.id, officialAnswerKeyRef: "Synthetic official key", createdById: admin.id, scoringPolicy: { create: { correctMarks: 1, incorrectMarks: -0.25, unansweredMarks: 0 } }, booklets: { create: { code: "A" } } } });
     const booklet = await db.paperBooklet.findUniqueOrThrow({ where: { paperId_code: { paperId: paper.id, code: "A" } } });
@@ -34,6 +35,7 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     for (let index = 0; index < 3; index++) {
       const question = await db.question.create({ data: { paperId: paper.id, originalQuestionNumber: String(index + 1), createdById: admin.id, versions: { create: { version: 1, questionText: `Question ${index + 1}`, questionTextMl: `\u0d1a\u0d4b\u0d26\u0d4d\u0d2f\u0d02 ${index + 1}`, explanation: "Explanation", explanationMl: "\u0d35\u0d3f\u0d36\u0d26\u0d40\u0d15\u0d30\u0d23\u0d02", originalLanguage: "ML", sourceDocumentId: source.id, sourcePage: 1, officialAnswerKeyPage: 1, officialAnswerKeyRef: "Synthetic official key", correctOptionKey: "A", options: { create: ["A", "B", "C", "D"].map((key, position) => ({ optionKey: key, originalOrder: position + 1, optionText: `Option ${key}`, optionTextMl: `\u0d09\u0d24\u0d4d\u0d24\u0d30\u0d02 ${key}` })) } } } } }); questionIds.push(question.id);
       const version = await db.questionVersion.findFirstOrThrow({ where: { questionId: question.id } });
+      await db.questionTopic.create({ data: { questionId: question.id, topicId: topic.id } });
       await db.bookletQuestionMapping.create({ data: { paperBookletId: booklet.id, questionVersionId: version.id, originalQuestionNumber: String(index + 1), optionOrder: ["D", "C", "B", "A"], officialCorrectOptionKey: "A", answerKeyPage: 1 } });
     }
     const root = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
@@ -52,6 +54,17 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     assert.ok(catalog.some(c => c.code === "KSR"), "KSR Higher is exposed under the KSR workspace");
     const workspace = await fetch(`${root}/examinations/${exam.id}/workspace`, { headers: headers() }).then(r => r.json()) as { stats: { availablePapers: number; availableQuestions: number } };
     assert.equal(workspace.stats.availablePapers, 1); assert.equal(workspace.stats.availableQuestions, 3);
+    const saved = await post("/revision/bookmarks", { questionId: questionIds[1] }); assert.equal(saved.status, 201);
+    const bookmark = await saved.json() as { id: string };
+    assert.equal((await post("/revision/bookmarks", { questionId: questionIds[1] })).status, 409, "duplicate bookmark is rejected");
+    assert.equal((await fetch(`${root}/revision/bookmarks`, { headers: headers(otherAuth) }).then(r => r.json() as Promise<{ total: number }>)).total, 0, "bookmarks are private to their owner");
+    assert.equal((await fetch(`${root}/revision/bookmarks/${bookmark.id}`, { method: "DELETE", headers: headers(otherAuth) })).status, 404);
+    const bookmarkPracticeResponse = await post(`/examinations/${exam.id}/bookmarks/practice`, { questionCount: 1 }); assert.equal(bookmarkPracticeResponse.status, 201);
+    const bookmarkPractice = await bookmarkPracticeResponse.json() as { id: string; questions: Array<{ questionId: string }> };
+    assert.equal(bookmarkPractice.questions[0].questionId, questionIds[1]);
+    await post(`/examination-attempts/${bookmarkPractice.id}/submit`);
+    const topicPerformance = await fetch(`${root}/examinations/${exam.id}/topics/performance`, { headers: headers() }).then(r => r.json()) as Array<{ topicId: string; eligibleQuestions: number }>;
+    assert.equal(topicPerformance[0].topicId, topic.id); assert.equal(topicPerformance[0].eligibleQuestions, 3);
     const papers = await fetch(`${root}/examinations/${exam.id}/papers?year=2025&paperCode=P1`, { headers: headers() }).then(r => r.json()) as Array<{ id: string; questionCount: number }>;
     assert.equal(papers[0].id, paper.id); assert.equal(papers[0].questionCount, 3);
     const practiceResponse = await post(`/examinations/${exam.id}/practice`, { paperId: paper.id, bookletCode: "A", questionCount: 3, language: "ML" });
@@ -71,6 +84,15 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     assert.deepEqual(resultResponses.map(r => r.status), [201, 201]);
     const result = await fetch(`${root}/examination-attempts/${practice.id}/result`, { headers: headers() }).then(r => r.json()) as { result: { totalScore: string; maximumScore: string; correctCount: number; incorrectCount: number; deletedCount: number } };
     assert.equal(Number(result.result.totalScore), 0.75); assert.equal(Number(result.result.maximumScore), 2); assert.equal(result.result.correctCount, 1); assert.equal(result.result.incorrectCount, 1); assert.equal(result.result.deletedCount, 1);
+    const mistakeList = await fetch(`${root}/revision/mistakes?examId=${exam.id}`, { headers: headers() }).then(r => r.json()) as { items: Array<{ questionId: string; status: string }> };
+    assert.ok(mistakeList.items.some(row => row.questionId === questionIds[1] && row.status === "UNRESOLVED"), "incorrect answers create unresolved mistakes");
+    const retryResponse = await post(`/examinations/${exam.id}/mistakes/practice`, { questionCount: 1 }); assert.equal(retryResponse.status, 201);
+    const retry = await retryResponse.json() as { id: string; questions: Array<{ id: string; questionId: string }> };
+    assert.equal(retry.questions[0].questionId, questionIds[1]);
+    await put(`/examination-attempts/${retry.id}/questions/${retry.questions[0].id}/answer`, { optionKey: "A" });
+    await post(`/examination-attempts/${retry.id}/submit`);
+    const resolved = await fetch(`${root}/revision/mistakes?examId=${exam.id}`, { headers: headers() }).then(r => r.json()) as { items: Array<{ questionId: string; status: string }> };
+    assert.ok(resolved.items.some(row => row.questionId === questionIds[1] && row.status === "RESOLVED"), "correct retry resolves a mistake");
     const mock = await post(`/examinations/${exam.id}/mock-exams`, { paperId: paper.id, questionCount: 2 });
     assert.equal(mock.status, 201);
     const mockAttempt = await mock.json() as { id: string; questions: Array<{ id: string; correctOptionKey?: string }> };
@@ -84,15 +106,20 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     assert.equal(expired.status, "EXPIRED"); assert.ok(expired.result);
     assert.equal((await put(`/examination-attempts/${mockAttempt.id}/questions/${mockAttempt.questions[1].id}/answer`, { optionKey: "B" })).status, 400);
     const history = await fetch(`${root}/examination-attempts`, { headers: headers() }).then(r => r.json()) as { total: number };
-    assert.equal(history.total, 2);
+    assert.equal(history.total, 4, "history includes the original, bookmark revision, mistake revision and mock attempts");
     const premiumPaper = await db.examinationPaper.create({ data: { subjectId: subject.id, paperYear: 2024, session: "Main", paperCode: "PREMIUM", answerKeyType: "FINAL", sourceDocumentId: source.id, answerKeyDocumentId: answerSource.id, officialAnswerKeyRef: "Synthetic official key", createdById: admin.id, scoringPolicy: { create: { correctMarks: 1, incorrectMarks: 0, unansweredMarks: 0 } }, questions: { create: { originalQuestionNumber: "1", createdById: admin.id, versions: { create: { version: 1, questionText: "Restricted premium question", questionTextMl: "Premium ML", originalLanguage: "EN", sourceDocumentId: source.id, sourcePage: 1, officialAnswerKeyPage: 1, officialAnswerKeyRef: "Synthetic official key", correctOptionKey: "A", options: { create: ["A", "B", "C", "D"].map((key, position) => ({ optionKey: key, originalOrder: position + 1, optionText: key, optionTextMl: key })) } } } } } } });
     const premiumQuestion = await db.question.findFirstOrThrow({ where: { paperId: premiumPaper.id } });
     await post(`/admin/question-bank/questions/${premiumQuestion.id}/validate`, undefined, adminAuth); await post(`/admin/question-bank/questions/${premiumQuestion.id}/submit-review`, undefined, adminAuth); await post(`/admin/question-bank/questions/${premiumQuestion.id}/approve`, {}, reviewerAuth); await post(`/admin/question-bank/questions/${premiumQuestion.id}/publish`, { accessTier: "PREMIUM" }, adminAuth);
     assert.equal((await post(`/examinations/${exam.id}/practice`, { paperId: premiumPaper.id })).status, 403);
     assert.equal((await fetch(`${root}/examination-attempts/${practice.id}`, { headers: headers(otherAuth) })).status, 404);
+  } catch (error) {
+    console.error("Examination integration assertion failed", error);
+    throw error;
   } finally {
     if (app) {
       const db = app.get(PrismaService);
+      await db.customerMistake.deleteMany({ where: { customer: { email: { contains: "stage5-" } } } }).catch(() => undefined);
+      await db.customerBookmark.deleteMany({ where: { customer: { email: { contains: "stage5-" } } } }).catch(() => undefined);
       const attempts = await db.examAttempt.findMany({ where: { customer: { email: { contains: "stage5-" } } }, select: { id: true } }).catch(() => []);
       if (attempts.length) await db.attemptQuestion.deleteMany({ where: { attemptId: { in: attempts.map(a => a.id) } } });
       await db.examAttempt.deleteMany({ where: { customer: { email: { contains: "stage5-" } } } }).catch(() => undefined);
