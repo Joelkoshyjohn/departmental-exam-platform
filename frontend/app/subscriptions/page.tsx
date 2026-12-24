@@ -7,7 +7,7 @@ export default function SubscriptionsPage() {
     <section className="premium-pricing-hero"><div className="premium-pricing-hero__inner">
       <p className="premium-eyebrow">Simple access, clearly shown</p>
       <h1>Choose the examination access that fits your goals.</h1>
-      <p>Compare current administrator-configured pricing, package contents, access duration and available payment methods. Your final price is verified by the server at checkout.</p>
+      <p>Compare what each plan includes, how long it lasts and the payment options currently available.</p>
       <div className="mt-6 flex flex-wrap gap-3"><Link className="premium-button premium-button--blue" href="#plans">Compare plans <ArrowIcon /></Link><Link className="premium-button premium-button--soft" href="/account">View your account</Link></div>
     </div></section>
 
@@ -17,7 +17,7 @@ export default function SubscriptionsPage() {
       <PublicPlans variant="pricing" />
     </section>
 
-    <section id="customer-checkout" className="premium-checkout-wrap" aria-label="Customer checkout and subscription management"><CustomerSubscriptionPanels apiUrl={process.env.AUTH_API_URL ?? "http://localhost:4000"} /></section>
+    <section id="customer-checkout" className="premium-checkout-wrap" aria-label="Customer checkout and subscription management"><CustomerSubscriptionPanels apiUrl={process.env.NEXT_PUBLIC_AUTH_API_URL ?? process.env.AUTH_API_URL ?? "http://localhost:4000"} /></section>
   </main>;
 }
 

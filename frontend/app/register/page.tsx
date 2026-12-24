@@ -1,12 +1,49 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
+import { AuthCard, PasswordField } from "../auth-ui";
 
 export default function RegisterPage() {
-  const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [confirmation, setConfirmation] = useState(""); const [message, setMessage] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setError(""); setMessage(""); if (password !== confirmation) { setError("The passwords do not match."); return; } if (password.length < 12) { setError("Use at least 12 characters for your password."); return; } setBusy(true); try { await api<{ message: string }>("/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) }); setMessage("If this address can be registered, verification instructions will be sent. Check your inbox and follow the email link before signing in."); setPassword(""); setConfirmation(""); } catch (reason) { setError(reason instanceof Error ? reason.message : "Registration could not be completed. Please try again."); } finally { setBusy(false); } }
-  return <main className="mx-auto flex w-full max-w-7xl flex-1 items-center justify-center px-4 py-10 sm:px-6"><section className="w-full max-w-xl rounded-3xl border border-blue-100 bg-white p-6 shadow-sm sm:p-9"><p className="text-sm font-bold uppercase tracking-widest text-blue-700">Create account</p><h1 className="mt-2 text-3xl font-bold tracking-tight">Start your preparation</h1><p className="mt-3 text-sm leading-6 text-slate-600">A customer account gives you access to your own practice history and verified study features.</p><form className="mt-7 space-y-5" onSubmit={submit}><label className="block text-sm font-semibold">Full name<input autoComplete="name" className="mt-2 block w-full rounded-xl border border-slate-300 px-4 py-3 font-normal" maxLength={120} minLength={1} onChange={event => setName(event.target.value)} required value={name} /></label><label className="block text-sm font-semibold">Email address<input autoComplete="email" className="mt-2 block w-full rounded-xl border border-slate-300 px-4 py-3 font-normal" maxLength={320} onChange={event => setEmail(event.target.value)} required type="email" value={email} /></label><label className="block text-sm font-semibold">Password<input autoComplete="new-password" className="mt-2 block w-full rounded-xl border border-slate-300 px-4 py-3 font-normal" maxLength={128} minLength={12} onChange={event => setPassword(event.target.value)} required type="password" value={password} /><span className="mt-1 block text-xs font-normal text-slate-500">Use 12 to 128 characters.</span></label><label className="block text-sm font-semibold">Confirm password<input autoComplete="new-password" className="mt-2 block w-full rounded-xl border border-slate-300 px-4 py-3 font-normal" maxLength={128} minLength={12} onChange={event => setConfirmation(event.target.value)} required type="password" value={confirmation} /></label><button className="w-full rounded-xl bg-blue-700 px-5 py-3 font-semibold text-white hover:bg-blue-800 disabled:opacity-60" disabled={busy} type="submit">{busy ? "Creating account…" : "Create customer account"}</button>{error && <p aria-live="assertive" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}{message && <p aria-live="polite" className="rounded-lg bg-blue-50 p-3 text-sm leading-6 text-blue-900">{message}</p>}</form><p className="mt-6 text-center text-sm text-slate-600">Already registered? <Link className="font-semibold text-blue-800 hover:underline" href="/login">Sign in</Link></p></section></main>;
+  const router = useRouter();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const password = String(form.get("password"));
+    if (Array.from(password).length < 8) {
+      setError("Use at least 8 characters for your password.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      await api("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ name: form.get("name"), email: form.get("email"), password }),
+      });
+      router.replace("/login?registered=1");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "We couldn’t create your account. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthCard title="Create your account">
+      <form className="mt-6 space-y-5" onSubmit={submit}>
+        <label className="auth-label">Full name<input autoComplete="name" maxLength={120} name="name" required /></label>
+        <label className="auth-label">Email address<input autoComplete="email" maxLength={320} name="email" required type="email" /></label>
+        <PasswordField autoComplete="new-password" hint="Use at least 8 characters. A longer, unique password is safer." maxLength={128} name="password" required />
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        <button className="auth-submit" disabled={busy}>{busy ? "Creating account…" : "Create account"}</button>
+      </form>
+      <p className="mt-6 text-center text-sm text-slate-600">Already have an account? <Link className="font-semibold text-blue-800 underline" href="/login">Sign in</Link></p>
+    </AuthCard>
+  );
 }

@@ -10,13 +10,14 @@ import { AuthService } from "./auth.service";
 import { EmailService } from "./email.service";
 import { ForgotPasswordDto } from "./forgot-password.dto";
 import { ResetPasswordDto } from "./reset-password.dto";
+import { Role } from "../generated/prisma/client";
 
 test("password reset DTO normalizes email and enforces token and password policy", async () => {
   const forgot = plainToInstance(ForgotPasswordDto, { email: " Ada@Example.com " });
   assert.equal(forgot.email, "ada@example.com");
   assert.deepEqual(await validate(forgot), []);
 
-  const invalid = plainToInstance(ResetPasswordDto, { token: "short", password: "too short" });
+  const invalid = plainToInstance(ResetPasswordDto, { token: "short", password: "short" });
   assert.deepEqual(new Set((await validate(invalid)).map((error) => error.property)), new Set(["token", "password"]));
 });
 
@@ -27,6 +28,7 @@ test("reset hashes the password and atomically consumes token, revokes sessions,
   let revokedSessionWhere: unknown;
   const deleteCalls: unknown[] = [];
   const tx = {
+    $queryRaw: async () => [{ id: userId }],
     passwordResetToken: { deleteMany: async (args: unknown) => { deleteCalls.push(args); return { count: 1 }; } },
     user: { updateMany: async ({ data }: { data: { passwordHash: string } }) => { newPasswordHash = data.passwordHash; return { count: 1 }; } },
     session: { updateMany: async ({ where }: { where: unknown }) => { revokedSessionWhere = where; return { count: 1 }; } },
@@ -37,7 +39,7 @@ test("reset hashes the password and atomically consumes token, revokes sessions,
         id: "reset-token-id",
         userId,
         expiresAt: new Date(Date.now() + 60_000),
-        user: { id: userId, email: "ada@example.test", emailVerifiedAt: new Date() },
+        user: { id: userId, email: "ada@example.test", emailVerifiedAt: new Date(), role: Role.CUSTOMER },
       }),
     },
     $transaction: async (operation: (client: typeof tx) => Promise<unknown>) => operation(tx),
@@ -46,8 +48,8 @@ test("reset hashes the password and atomically consumes token, revokes sessions,
   const email = {
     sendPasswordChanged: async (address: string) => { notifications.push(address); },
   } as unknown as EmailService;
-  const service = new AuthService(prisma, email);
-  const password = "a test password with length 12";
+  const service = new AuthService(prisma, email, undefined, { check: async (_password, minimum) => assert.equal(minimum, 8) });
+  const password = "a8tE3qLz";
 
   assert.deepEqual(await service.resetPassword({ token, password }), {
     message: "Password has been reset. Please log in.",

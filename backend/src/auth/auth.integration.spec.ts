@@ -364,7 +364,7 @@ test("database-backed password reset is generic, single-use, and revokes existin
         expiresAt: new Date(Date.now() + 60_000),
       },
     });
-    const resetPassword = "a new secure password 456";
+    const resetPassword = randomBytes(6).toString("base64url");
     const reset = await fetch(`${baseUrlFor(app)}/auth/reset-password`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: origin },

@@ -17,6 +17,7 @@ const navigation = [
   { label: "Subscriptions", href: "/admin/subscriptions" },
   { label: "Payments", href: "/admin/payments" },
   { label: "Refunds", href: "/admin/refunds" },
+  { label: "Reconciliation", href: "/admin/payments#reconciliation" },
   { label: "Analytics", href: "/admin/analytics" },
   { label: "Audit logs", href: "/admin/audit-logs" },
   { label: "Settings", href: "/admin/settings" },
@@ -27,21 +28,23 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
   const pathname = usePathname();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [status, setStatus] = useState("Checking administrator access…");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const openRoute = pathname === "/admin/sign-in" || pathname.startsWith("/admin/mfa/");
 
   useEffect(() => {
     let active = true;
     async function verifyAccess() {
-      if (pathname.startsWith("/admin/mfa/")) return;
+      if (openRoute) return;
       try {
         const current = await fetch(`${apiUrl}/auth/me`, { credentials: "include", cache: "no-store" });
         if (current.status === 401) {
-          router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+          router.replace("/admin/sign-in");
           return;
         }
         if (!current.ok) throw new Error("Could not verify your session.");
         const currentBody = (await current.json()) as { user?: AdminUser };
         if (currentBody.user?.role !== "ADMIN" && currentBody.user?.role !== "SUPER_ADMIN") {
-          router.replace("/");
+          router.replace(currentBody.user?.role === "CUSTOMER" ? "/dashboard" : "/");
           return;
         }
         const profile = await fetch(`${apiUrl}/admin/profile`, { credentials: "include", cache: "no-store" });
@@ -50,7 +53,7 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
           return;
         }
         if (profile.status === 401) {
-          router.replace("/login");
+          router.replace("/admin/sign-in");
           return;
         }
         if (!profile.ok) {
@@ -65,9 +68,9 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
     }
     void verifyAccess();
     return () => { active = false; };
-  }, [apiUrl, pathname, router]);
+  }, [apiUrl, openRoute, pathname, router]);
 
-  if (pathname.startsWith("/admin/mfa/")) return <>{children}</>;
+  if (openRoute) return <>{children}</>;
 
   if (!user) {
     return (
@@ -78,19 +81,20 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
-      <aside className="border-b border-slate-200 bg-white lg:min-h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
+    <div className="workspace-frame">
+      <aside className="workspace-sidebar">
         <div className="px-5 py-5">
           <Link className="font-semibold tracking-tight" href="/admin">Departmental Exam Preparation Platform</Link>
-          <p className="mt-1 text-xs text-slate-500">Administrator console</p>
+          <p className="mt-1 text-xs text-blue-200">Administrator console</p>
         </div>
-        <nav aria-label="Administrator navigation" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:max-h-[calc(100vh-90px)] lg:flex-col lg:overflow-y-auto">
+        <button aria-controls="admin-navigation" aria-expanded={menuOpen} className="workspace-menu-toggle" onClick={() => setMenuOpen(value => !value)} type="button">Admin menu <span aria-hidden="true">☰</span></button>
+        <nav aria-label="Administrator navigation" className={menuOpen ? "workspace-links is-open" : "workspace-links"} id="admin-navigation">
           {navigation.map((item) => {
             const selected = pathname === item.href;
             return (
               <Link
                 aria-current={selected ? "page" : undefined}
-                className={`whitespace-nowrap rounded-md px-3 py-2 text-sm ${selected ? "bg-blue-50 font-semibold text-blue-900" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"}`}
+                onClick={() => setMenuOpen(false)}
                 href={item.href}
                 key={item.href}
               >

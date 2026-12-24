@@ -30,7 +30,7 @@ import { SessionGuard } from "./session.guard";
 import { VerifyEmailDto } from "./verify-email.dto";
 import { ResendVerificationDto } from "./resend-verification.dto";
 import { ForgotPasswordDto } from "./forgot-password.dto";
-import { ResetPasswordDto } from "./reset-password.dto";
+import { ChangePasswordDto, ResetPasswordDto } from "./reset-password.dto";
 import { AdminMfaService } from "./admin-mfa.service";
 import { AdminMfaChallengeDto, AdminMfaCodeDto, AdminMfaRecoveryDto } from "./admin-mfa.dto";
 
@@ -177,6 +177,20 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
     await this.authService.revokeSession(request.auth!.sessionId);
+    this.clearSessionCookies(response);
+  }
+
+  @Post("change-password")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Roles(Role.CUSTOMER)
+  @Throttle({ default: { limit: 5, ttl: 15 * 60_000 } })
+  @UseGuards(SessionGuard, RolesGuard, CsrfGuard, ThrottlerGuard)
+  async changePassword(@Body() body: ChangePasswordDto, @Req() request: AuthenticatedRequest, @Res({ passthrough: true }) response: Response) {
+    await this.authService.changeCustomerPassword(request.auth!.user.id, body.currentPassword, body.password);
+    this.clearSessionCookies(response);
+  }
+
+  private clearSessionCookies(response: Response) {
     response.clearCookie(sessionCookieName(), authCookieOptions());
     response.clearCookie(csrfCookieName(), {
       ...authCookieOptions(),

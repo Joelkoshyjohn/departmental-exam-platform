@@ -8,11 +8,13 @@ import { AuthService, REGISTRATION_RESPONSE } from "./auth.service";
 import { RegisterDto } from "./register.dto";
 import { EmailService } from "./email.service";
 import { createHash } from "node:crypto";
+import { PasswordPolicy } from "./password-policy";
+import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
 
 const validInput = {
   name: "  Ada Lovelace  ",
   email: "  Ada@Example.com ",
-  password: "correct horse battery staple",
+  password: "uP7y9zKE",
 };
 
 function createDto(input: Record<string, unknown>) {
@@ -42,6 +44,8 @@ function createService(
   return new AuthService(
     prisma as unknown as PrismaService,
     { sendVerification } as unknown as EmailService,
+    undefined,
+    { check: async () => undefined },
   );
 }
 
@@ -80,6 +84,22 @@ test("register normalizes input, stores an Argon2id hash, and assigns CUSTOMER",
     createHash("sha256").update(sent!.token).digest("hex"),
   );
   assert.ok((verificationRecord?.expiresAt as Date).getTime() > Date.now());
+});
+
+test("password screening uses a padded prefix lookup, rejects leaked passwords and fails closed", async context => {
+  const password = "password";
+  const digest = createHash("sha1").update(password).digest("hex").toUpperCase();
+  const request = context.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, `https://api.pwnedpasswords.com/range/${digest.slice(0, 5)}`);
+    assert.equal(new Headers(init.headers).get("Add-Padding"), "true");
+    return new Response(`${digest.slice(5)}:100\r\n`);
+  });
+  const policy = new PasswordPolicy();
+  await assert.rejects(policy.check(password), BadRequestException);
+  request.mock.mockImplementation(async () => new Response(`${digest.slice(5)}:0\r\n`));
+  await policy.check(password);
+  request.mock.mockImplementation(async () => new Response("Unavailable", { status: 503 }));
+  await assert.rejects(policy.check(password), ServiceUnavailableException);
 });
 
 test("email delivery failure does not lose the registration", async () => {

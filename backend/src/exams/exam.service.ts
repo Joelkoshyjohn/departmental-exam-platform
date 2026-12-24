@@ -63,9 +63,10 @@ export class ExamService {
     const exam = await this.prisma.exam.findFirst({ where: { id: examId, archivedAt: null, category: { isActive: true, archivedAt: null } }, select: { id: true, name: true, code: true } });
     if (!exam) throw new NotFoundException("Examination not found");
     const premiumAccess = await this.entitlements.hasExamAccess(customerId, examId);
-    const eligibleQuestionWhere = { ...publishedWhere, accessTier: QuestionAccessTier.FREE_SAMPLE, question: { ...publishedWhere.question, paper: { ...publishedWhere.question.paper, subject: { examId, archivedAt: null } } } };
+    const tiers = premiumAccess ? [QuestionAccessTier.FREE_SAMPLE, QuestionAccessTier.PREMIUM] : [QuestionAccessTier.FREE_SAMPLE];
+    const eligibleQuestionWhere = { ...publishedWhere, accessTier: { in: tiers }, question: { ...publishedWhere.question, paper: { ...publishedWhere.question.paper, subject: { examId, archivedAt: null } } } };
     const [availablePapers, availableQuestions, aggregate] = await Promise.all([
-      this.prisma.examinationPaper.count({ where: { archivedAt: null, subject: { archivedAt: null, examId }, questions: { some: publishedQuestionWhere } } }),
+      this.prisma.examinationPaper.count({ where: { archivedAt: null, subject: { archivedAt: null, examId }, questions: { some: { ...publishedQuestionWhere, versions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null }, accessTier: { in: tiers } } } } } } }),
       this.prisma.questionVersion.count({ where: eligibleQuestionWhere }),
       this.prisma.$queryRaw<Array<{ totalAttempts: bigint; completedAttempts: bigint; unfinishedAttempts: bigint; answeredQuestions: bigint; correctAnswers: bigint; incorrectAnswers: bigint; completedPapers: bigint; questionsAttempted: bigint }>>(Prisma.sql`
         SELECT COUNT(DISTINCT ea."id")::bigint AS "totalAttempts",
@@ -76,7 +77,7 @@ export class ExamService {
           COUNT(aq."id") FILTER (WHERE aq."isCorrect" = FALSE)::bigint AS "incorrectAnswers",
           COUNT(DISTINCT ea."paperId") FILTER (WHERE ea."status" = 'COMPLETED' AND ea."isFullPaper" = TRUE AND ea."paperId" IS NOT NULL)::bigint AS "completedPapers",
           COUNT(DISTINCT q."id") FILTER (WHERE aq."selectedOptionKey" IS NOT NULL AND EXISTS (
-            SELECT 1 FROM "QuestionVersion" cv WHERE cv."questionId" = q."id" AND cv."lifecycle" = 'PUBLISHED' AND cv."accessTier" = 'FREE_SAMPLE' AND cv."publishedAt" IS NOT NULL
+            SELECT 1 FROM "QuestionVersion" cv WHERE cv."questionId" = q."id" AND cv."lifecycle" = 'PUBLISHED' AND (cv."accessTier" = 'FREE_SAMPLE' OR ${premiumAccess}::boolean) AND cv."publishedAt" IS NOT NULL
           ))::bigint AS "questionsAttempted"
         FROM "ExamAttempt" ea
         LEFT JOIN "AttemptQuestion" aq ON aq."attemptId" = ea."id"
@@ -138,14 +139,15 @@ export class ExamService {
   }
 
   async papers(examId: string, customerId: string, query: { year?: number; session?: string; subjectId?: string; topicId?: string; paperCode?: string }) {
+    const hasPremium = await this.entitlements.hasExamAccess(customerId, examId);
     const papers = await this.prisma.examinationPaper.findMany({
       where: { archivedAt: null, ...(query.year !== undefined ? { paperYear: query.year } : {}), ...(query.session ? { session: query.session } : {}), ...(query.paperCode ? { paperCode: { contains: query.paperCode, mode: "insensitive" as const } } : {}), subject: { examId, archivedAt: null, ...(query.subjectId ? { id: query.subjectId } : {}), exam: { archivedAt: null, category: { isActive: true, archivedAt: null } } }, questions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, archivedAt: null, withdrawnAt: null, sourceDisposition: QuestionSourceDisposition.ACTIVE, ...(query.topicId ? { topics: { some: { topicId: query.topicId, topic: { archivedAt: null, subject: { examId } } } } } : {}), versions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null } } } } } },
       orderBy: [{ paperYear: "desc" }, { session: "asc" }], include: { subject: { select: { id: true, name: true } } },
     });
     const withCounts = await Promise.all(papers.map(async paper => {
       const versions = await this.prisma.questionVersion.findMany({ where: { ...publishedWhere, question: { ...publishedWhere.question, paperId: paper.id } }, select: { accessTier: true } });
-      const questionCount = versions.filter(version => version.accessTier === QuestionAccessTier.FREE_SAMPLE).length + (await this.entitlements.hasExamAccess(customerId, examId) ? versions.filter(version => version.accessTier === QuestionAccessTier.PREMIUM).length : 0);
-      return { ...paper, questionCount };
+      const questionCount = versions.filter(version => version.accessTier === QuestionAccessTier.FREE_SAMPLE || (hasPremium && version.accessTier === QuestionAccessTier.PREMIUM)).length;
+      return { ...paper, questionCount, canPracticeFullPaper: questionCount === versions.length };
     }));
     return withCounts.filter(paper => paper.questionCount > 0);
   }
@@ -213,7 +215,10 @@ export class ExamService {
         if (attempt.mode === ExamAttemptMode.MOCK && attempt.deadlineAt && attempt.deadlineAt <= new Date()) { deadlineExpired = true; throw new BadRequestException("Examination deadline has passed"); }
         const row = attempt.questions.find(q => q.id === attemptQuestionId);
         if (!row) throw new NotFoundException("Attempt question not found");
-        if (attempt.mode === ExamAttemptMode.PRACTICE && row.revealedAt) throw new BadRequestException("Answered practice questions cannot be changed after feedback is revealed");
+        if (attempt.mode === ExamAttemptMode.PRACTICE && row.revealedAt) {
+          if (optionKey === row.selectedOptionKey) return { saved: row, mode: attempt.mode, language: attempt.language };
+          throw new BadRequestException("Answered practice questions cannot be changed after feedback is revealed");
+        }
         if (optionKey !== undefined && optionKey !== null && !row.questionVersion.options.some(o => o.optionKey === optionKey)) throw new BadRequestException("Answer option is invalid");
         await tx.attemptQuestion.update({ where: { id: row.id }, data: { selectedOptionKey: optionKey ?? null, answeredAt: optionKey ? new Date() : null, revealedAt: attempt.mode === ExamAttemptMode.PRACTICE && optionKey ? new Date() : null } });
         const saved = { ...row, selectedOptionKey: optionKey ?? null, answeredAt: optionKey ? new Date() : null, revealedAt: attempt.mode === ExamAttemptMode.PRACTICE && optionKey ? new Date() : null };
@@ -246,10 +251,16 @@ export class ExamService {
     return this.serializeAttempt(attempt, true);
   }
 
-  async history(customerId: string, page = 1, pageSize = 25) {
+  async history(customerId: string, page = 1, pageSize = 25, inProgress = false, examId?: string) {
+    const now = new Date();
     const all = await this.prisma.examAttempt.findMany({
-      where: { customerId, status: { in: [ExamAttemptStatus.COMPLETED, ExamAttemptStatus.EXPIRED] } },
-      orderBy: { completedAt: "desc" },
+      where: {
+        customerId, examId,
+        ...(inProgress
+          ? { status: ExamAttemptStatus.IN_PROGRESS, OR: [{ deadlineAt: null }, { deadlineAt: { gt: now } }] }
+          : { status: { in: [ExamAttemptStatus.COMPLETED, ExamAttemptStatus.EXPIRED] } }),
+      },
+      orderBy: inProgress ? { updatedAt: "desc" } : { completedAt: "desc" },
       include: {
         questions: {
           include: {

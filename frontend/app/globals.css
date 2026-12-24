@@ -8,17 +8,48 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: Arial, "Noto Sans Malayalam", "Manjari", sans-serif;
+  --font-sans: var(--font-premium-latin), var(--font-premium-malayalam), "Nirmala UI", sans-serif;
 }
 
 html { scroll-behavior: smooth; }
-body { background: var(--background); color: var(--foreground); font-family: Arial, "Noto Sans Malayalam", "Manjari", sans-serif; }
+body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
 ::selection { background: #bfdbfe; color: #10213c; }
 
-/* The premium redesign is deliberately scoped to the landing and pricing pages
-   until the owner approves extending it to the remaining customer routes. */
+.auth-stage { display:grid; place-items:center; flex:1; padding:clamp(2rem,8vw,5rem) 1rem; background:#edf3fc; }
+.auth-card { width:min(100%,29rem); border:1px solid #dae5f6; border-top:4px solid #2058bd; border-radius:1.35rem; padding:clamp(1.25rem,5vw,2.25rem); background:#fff; box-shadow:0 16px 45px #102a5b12; }
+.auth-card h1 { font-size:clamp(1.6rem,4vw,2rem); font-weight:800; letter-spacing:-.035em; }
+.auth-label { display:block; font-size:.875rem; font-weight:650; }
+.auth-label input, .password-field input { display:block; width:100%; min-width:0; border:1px solid #aebbd0; border-radius:.7rem; padding:.7rem .85rem; background:white; font-size:1rem; font-weight:500; }
+.auth-label input, .password-field { margin-top:.35rem; }
+.password-field { position:relative; }
+.password-field input { padding-right:4.6rem; }
+.password-field button { position:absolute; inset:.25rem .35rem .25rem auto; padding:0 .65rem; border-radius:.4rem; color:#164696; font-size:.8rem; font-weight:800; }
+.password-field button:hover { background:#edf4ff; }
+.auth-submit { width:100%; border-radius:.7rem; padding:.8rem 1rem; background:#2058bd; color:#fff; font-weight:750; }
+.auth-submit:hover { background:#18499f; }
+.auth-submit:disabled { opacity:.65; }
+.auth-error { border-radius:.65rem; background:#fff1f2; color:#9f1239; padding:.65rem .85rem; font-size:.875rem; }
+.workspace-frame { display:flex; flex:1; min-width:0; }
+.workspace-body { display:flex; flex:1; flex-direction:column; min-width:0; }
+.workspace-sidebar { flex:0 0 14rem; background:#0d234b; color:#eff6ff; }
+.workspace-links { display:flex; flex-direction:column; gap:.2rem; padding:1rem .7rem; }
+.workspace-links a { border-radius:.65rem; padding:.65rem .8rem; font-size:.865rem; font-weight:650; }
+.workspace-links a:hover, .workspace-links a[aria-current="page"] { background:#24477c; color:white; }
+.workspace-menu-toggle { display:none; }
+.workspace-hero { border-radius:1.25rem; padding:clamp(1.25rem,4vw,2.2rem); background:#0e2854; color:white; }
+.workspace-hero h1 { font-size:clamp(1.75rem,4vw,2.6rem); font-weight:800; letter-spacing:-.04em; }
+.study-panel { scroll-margin-top:6rem; border:1px solid #dce5f4; border-radius:1rem; background:#fff; padding:clamp(1rem,3vw,1.5rem); box-shadow:0 6px 18px #102a5b09; }
+.study-panel h2 { font-size:1.15rem; font-weight:800; letter-spacing:-.02em; }
+@media (max-width: 900px) {
+  .workspace-frame { flex-direction:column; }
+  .workspace-sidebar { flex:auto; }
+  .workspace-menu-toggle { display:flex; justify-content:space-between; width:100%; padding:.85rem 1rem; font-weight:750; }
+  .workspace-links { display:none; padding-top:0; }
+  .workspace-links.is-open { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
 .premium-home,
 .premium-subscriptions,
 .premium-nav,

@@ -19,8 +19,8 @@ export default function ResetPasswordForm({ apiUrl }: { apiUrl: string }) {
       setError("This password reset link is invalid or expired. Request a new one.");
       return;
     }
-    if (password.length < 12 || password.length > 128) {
-      setError("Password must be between 12 and 128 characters.");
+    if (Array.from(password).length < 8 || Array.from(password).length > 128) {
+      setError("Password must be between 8 and 128 characters.");
       return;
     }
     if (password !== confirmation) {
@@ -56,7 +56,7 @@ export default function ResetPasswordForm({ apiUrl }: { apiUrl: string }) {
           autoComplete="new-password"
           className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/20"
           maxLength={128}
-          minLength={12}
+          minLength={8}
           onChange={(event) => setPassword(event.target.value)}
           required
           type="password"
@@ -69,7 +69,7 @@ export default function ResetPasswordForm({ apiUrl }: { apiUrl: string }) {
           autoComplete="new-password"
           className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/20"
           maxLength={128}
-          minLength={12}
+          minLength={8}
           onChange={(event) => setConfirmation(event.target.value)}
           required
           type="password"

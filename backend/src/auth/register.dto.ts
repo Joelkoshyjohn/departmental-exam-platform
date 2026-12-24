@@ -1,5 +1,6 @@
 import { Transform } from "class-transformer";
 import { IsEmail, IsString, MaxLength, MinLength } from "class-validator";
+import { CUSTOMER_PASSWORD_MIN, PASSWORD_MAX } from "./password-policy";
 
 export class RegisterDto {
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -16,7 +17,7 @@ export class RegisterDto {
   email!: string;
 
   @IsString()
-  @MinLength(12)
-  @MaxLength(128)
+  @MinLength(CUSTOMER_PASSWORD_MIN, { message: "Use at least 8 characters for your password." })
+  @MaxLength(PASSWORD_MAX)
   password!: string;
 }

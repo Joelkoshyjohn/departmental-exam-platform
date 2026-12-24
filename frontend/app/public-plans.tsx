@@ -18,7 +18,7 @@ type Plan = {
   exams: Array<{ id: string; code: string; name: string }>;
 };
 
-const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
+const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(paise / 100);
 
 export default function PublicPlans({ variant = "landing" }: { variant?: "landing" | "pricing" }) {
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -38,12 +38,12 @@ export default function PublicPlans({ variant = "landing" }: { variant?: "landin
       return <article className="premium-pricing-card" key={plan.id}>
         <div className="premium-pricing-card__top"><span className="premium-pricing-card__icon"><PlanIcon code={plan.package.code} name={plan.package.name} /></span>{plan.trialAvailable && <span className="premium-pricing-card__badge">{plan.trialDurationHours}-hour free trial</span>}</div>
         <h3>{plan.package.name}</h3>
-        <p className="premium-pricing-card__description">{plan.package.description || "Administrator-configured examination access."}</p>
+        <p className="premium-pricing-card__description">{plan.package.description || "Access to included examinations as study content becomes available."}</p>
         <div className="premium-pricing-card__price-row"><span className="premium-pricing-card__price">{money(plan.offerPricePaise)}</span>{plan.offerAvailable && saving > 0 && <span className="premium-pricing-card__regular">{money(plan.regularPricePaise)}</span>}</div>
         {plan.offerAvailable && saving > 0 && <span className="premium-pricing-card__saving">Save {money(saving)} · {discount}% off</span>}
         <p className="premium-pricing-card__term">Access for {plan.accessDurationDays} days</p>
         <ul className="premium-pricing-card__details">
-          {inclusions.length ? inclusions.map(item => <li key={item}>{item}</li>) : <li>Configured examination package</li>}
+          {inclusions.length ? inclusions.map(item => <li key={item}>{item}</li>) : <li>See available examinations in the catalog</li>}
           {plan.billingMethods.length > 0 ? <li>Payment options shown at checkout</li> : <li>Payment options are currently unavailable</li>}
         </ul>
         {plan.billingMethods.length > 0 && <div className="premium-pricing-card__methods" aria-label="Available payment methods">{plan.billingMethods.map(method => <span className="premium-pricing-card__method" key={method}>{method === "ONE_TIME" ? "One-time payment" : "AutoPay"}</span>)}</div>}

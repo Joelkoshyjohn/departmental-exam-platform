@@ -46,10 +46,12 @@ function service(
   user: TestUser | null,
   createSession: (args: { data: Record<string, unknown> }) => Promise<{ id: string }> =
     async () => ({ id: "session-id" }),
+  current = user,
 ) {
+  const tx = { $queryRaw: async () => current ? [current] : [], session: { create: createSession } };
   const prisma = {
     user: { findUnique: async () => user },
-    session: { create: createSession },
+    $transaction: async (operation: (client: typeof tx) => Promise<unknown>) => operation(tx),
   } as unknown as PrismaService;
   return new AuthService(prisma, { sendVerification: async () => undefined } as unknown as EmailService);
 }
@@ -75,6 +77,12 @@ test("login normalizes email and creates a hashed, expiring revocable session", 
   assert.notEqual(sessionData?.tokenHash, result.sessionToken);
   assert.notEqual(sessionData?.csrfTokenHash, result.csrfToken);
   assert.ok((sessionData?.expiresAt as Date).getTime() > Date.now());
+});
+
+test("login cannot create a session after the validated password changes", async () => {
+  const user = { ...verifiedUser, passwordHash: await argon2.hash(password) };
+  const auth = service(user, async () => assert.fail("Session must not be issued"), { ...user, passwordHash: "updated" });
+  await assert.rejects(auth.login(loginDto()), UnauthorizedException);
 });
 
 test("unknown user and wrong password receive the same generic 401", async () => {
@@ -106,29 +114,12 @@ test("login rejects malformed email and out-of-policy passwords", async () => {
   );
 });
 
-test("unverified users are blocked unless the development-only bypass is explicitly enabled", async () => {
-  const previousNodeEnv = process.env.NODE_ENV;
-  const previousBypass = process.env.AUTH_ALLOW_UNVERIFIED_LOGIN;
-  process.env.NODE_ENV = "development";
-  delete process.env.AUTH_ALLOW_UNVERIFIED_LOGIN;
-  try {
-    const user = {
-      ...verifiedUser,
-      passwordHash: await argon2.hash(password),
-      emailVerifiedAt: null,
-    };
-    await assert.rejects(service(user).login(loginDto()), ForbiddenException);
-
-    process.env.AUTH_ALLOW_UNVERIFIED_LOGIN = "true";
-    const result = await service(user).login(loginDto());
-    if (!("user" in result)) throw new Error("Expected customer session");
-    assert.equal(result.user.emailVerifiedAt, null);
-  } finally {
-    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousNodeEnv;
-    if (previousBypass === undefined) delete process.env.AUTH_ALLOW_UNVERIFIED_LOGIN;
-    else process.env.AUTH_ALLOW_UNVERIFIED_LOGIN = previousBypass;
-  }
+test("unverified customers can sign in but unverified staff cannot", async () => {
+  const user = { ...verifiedUser, passwordHash: await argon2.hash(password), emailVerifiedAt: null };
+  const result = await service(user).login(loginDto());
+  if (!("user" in result)) throw new Error("Expected a customer session");
+  assert.equal(result.user.emailVerifiedAt, null);
+  await assert.rejects(service({ ...user, role: Role.ADMIN }).login(loginDto()), ForbiddenException);
 });
 
 test("verified administrator login returns a restricted MFA challenge without creating a session", async () => {

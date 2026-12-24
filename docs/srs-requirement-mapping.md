@@ -127,3 +127,13 @@ No Prisma migration was needed for Stage 8A. See [Stage 8A customer frontend/API
 | Subscription public price loading | Resolved stale local API process returning `404` for `GET /public/subscriptions/plans`; current API returns existing configured records regardless of disabled payment methods. | Live Chromium test proxies to the actual local backend and checks all five configured package names, MOP prices, 60-day duration and trial; direct API verification confirmed five records. | Database records were already present; no plan data was created or revised. |
 
 No Stage 8B Prisma migration was required. The home-server database remained at 18 applied migrations with no pending migrations. See [Stage 8B administrator API and Postman guide](stage8b-admin-frontend.md). Browser fixture tests and the live public-plan browser test are reported separately from PostgreSQL-backed authorization tests and mocked gateway coverage.
+
+## Stage 8C verification mapping
+
+| Area | Implementation and coverage | Pending |
+| --- | --- | --- |
+| Customer identity and recovery | Eight-character minimum, optional customer verification for sign-in/study, breach screening, authenticated password change, verified recovery. Unit, database and browser coverage are reported separately. | Public SMTP operation depends on the approved provider. |
+| FR-25, FR-27 and FR-29 through FR-33 | Study and admin workspaces use existing protected catalog, import, version, review, publishing, reporting and revision APIs. The browser workflow runs with synthetic data in a disposable schema. | Approval to configure actual examinations, subjects and source content. |
+| Plans and entitlements | Five configured plans shown separately from unpublished catalog content. Trial email/mobile checks, purchase restrictions and premium access are enforced by the existing API. | Authorized Razorpay TEST transactions and applicable live provider checks. |
+
+See the [Stage 8C operations and API guide](stage8c-operations.md).

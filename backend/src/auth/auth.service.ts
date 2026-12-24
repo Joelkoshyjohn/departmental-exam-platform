@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Optional, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Optional, UnauthorizedException } from "@nestjs/common";
 import * as argon2 from "argon2";
 import { createHash, randomBytes } from "node:crypto";
 import { Role } from "../generated/prisma/client";
@@ -12,6 +12,7 @@ import { VerifyEmailDto } from "./verify-email.dto";
 import { ForgotPasswordDto } from "./forgot-password.dto";
 import { ResetPasswordDto } from "./reset-password.dto";
 import { AdminMfaService } from "./admin-mfa.service";
+import { CUSTOMER_PASSWORD_MIN, PasswordPolicy, STAFF_PASSWORD_MIN } from "./password-policy";
 
 export const REGISTRATION_RESPONSE = {
   message: "Registration request received.",
@@ -43,9 +44,11 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     @Optional() private readonly adminMfa?: AdminMfaService,
+    private readonly passwordPolicy: PasswordPolicy = new PasswordPolicy(),
   ) {}
 
   async register(input: RegisterDto) {
+    await this.passwordPolicy.check(input.password);
     const passwordHash = await this.hashPassword(input.password);
 
     let user: { id: string; email: string };
@@ -152,7 +155,7 @@ export class AuthService {
         id: true,
         userId: true,
         expiresAt: true,
-        user: { select: { id: true, email: true, emailVerifiedAt: true } },
+        user: { select: { id: true, email: true, emailVerifiedAt: true, role: true } },
       },
     });
     if (!token || token.expiresAt <= now || !token.user.emailVerifiedAt) {
@@ -160,14 +163,17 @@ export class AuthService {
       throw new BadRequestException("Password reset link is invalid or expired");
     }
 
+    await this.passwordPolicy.check(input.password, token.user.role === Role.CUSTOMER ? CUSTOMER_PASSWORD_MIN : STAFF_PASSWORD_MIN);
     const passwordHash = await this.hashPassword(input.password);
     const reset = await this.prisma.$transaction(async (tx) => {
+      // Serialize reset and session issuance on the user row before consuming a token.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${token.userId}::uuid FOR UPDATE`;
       const consumed = await tx.passwordResetToken.deleteMany({
         where: { id: token.id, tokenHash, expiresAt: { gt: now } },
       });
       if (consumed.count !== 1) return false;
       const updated = await tx.user.updateMany({
-        where: { id: token.userId, emailVerifiedAt: { not: null } },
+        where: { id: token.userId, role: token.user.role, emailVerifiedAt: { not: null } },
         data: { passwordHash },
       });
       if (updated.count !== 1) return false;
@@ -213,10 +219,7 @@ export class AuthService {
       throw new UnauthorizedException("Invalid email or password");
     }
 
-    const allowUnverifiedLogin =
-      process.env.NODE_ENV === "development" &&
-      process.env.AUTH_ALLOW_UNVERIFIED_LOGIN === "true";
-    if (!user.emailVerifiedAt && !allowUnverifiedLogin) {
+    if (!user.emailVerifiedAt && user.role !== Role.CUSTOMER) {
       throw new ForbiddenException("Email verification required");
     }
     if (user.role === Role.ADMIN || user.role === Role.SUPER_ADMIN) {
@@ -227,14 +230,22 @@ export class AuthService {
     const sessionToken = randomBytes(32).toString("base64url");
     const csrfToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + sessionTtlMs());
-    await this.prisma.session.create({
-      data: {
-        tokenHash: hashSecret(sessionToken),
-        csrfTokenHash: hashSecret(csrfToken),
-        userId: user.id,
-        expiresAt,
-      },
-      select: { id: true },
+    await this.prisma.$transaction(async tx => {
+      const [current] = await tx.$queryRaw<Array<{ passwordHash: string; role: Role }>>`
+        SELECT "passwordHash", "role" FROM "User" WHERE "id" = ${user.id}::uuid FOR UPDATE
+      `;
+      if (current?.passwordHash !== user.passwordHash || current.role !== user.role) {
+        throw new UnauthorizedException("Invalid email or password");
+      }
+      await tx.session.create({
+        data: {
+          tokenHash: hashSecret(sessionToken),
+          csrfTokenHash: hashSecret(csrfToken),
+          userId: user.id,
+          expiresAt,
+        },
+        select: { id: true },
+      });
     });
 
     return {
@@ -256,6 +267,29 @@ export class AuthService {
       where: { id: sessionId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  async changeCustomerPassword(userId: string, currentPassword: string, password: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, role: Role.CUSTOMER },
+      select: { passwordHash: true, email: true, emailVerifiedAt: true },
+    });
+    if (!user || !(await argon2.verify(user.passwordHash, currentPassword))) {
+      throw new BadRequestException("Current password is incorrect.");
+    }
+    if (currentPassword === password) throw new BadRequestException("Choose a different new password.");
+    await this.passwordPolicy.check(password);
+    const passwordHash = await this.hashPassword(password);
+    await this.prisma.$transaction(async tx => {
+      const changed = await tx.user.updateMany({
+        where: { id: userId, role: Role.CUSTOMER, passwordHash: user.passwordHash },
+        data: { passwordHash },
+      });
+      if (changed.count !== 1) throw new ConflictException("Your account changed. Sign in again and retry.");
+      await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.passwordResetToken.deleteMany({ where: { userId } });
+    });
+    if (user.emailVerifiedAt) await this.emailService.sendPasswordChanged(user.email).catch(() => {});
   }
 
   private hashPassword(password: string): Promise<string> {

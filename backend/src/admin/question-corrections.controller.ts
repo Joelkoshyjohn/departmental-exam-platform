@@ -12,13 +12,13 @@ import { CreateCorrectionDto, CreateReportDto, ResolveReportDto } from "./questi
 import { QuestionCorrectionsService } from "./question-corrections.service";
 
 @Controller("question-bank/reports")
-@UseGuards(SessionGuard, VerifiedEmailGuard, RolesGuard, CsrfGuard)
+@UseGuards(SessionGuard, RolesGuard, CsrfGuard)
 @Roles(Role.CUSTOMER)
 export class CustomerQuestionReportsController {
   constructor(private readonly service: QuestionCorrectionsService) {}
   @Post("questions/:questionId")
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  @UseGuards(ThrottlerGuard, SessionGuard, VerifiedEmailGuard, RolesGuard, CsrfGuard)
+  @UseGuards(ThrottlerGuard, SessionGuard, RolesGuard, CsrfGuard)
   create(@Param("questionId", ParseUUIDPipe) questionId: string, @Body() body: CreateReportDto, @Req() req: AuthenticatedRequest) { return this.service.report(questionId, body, req.auth!.user); }
   @Get() list(@Req() req: AuthenticatedRequest, @Query("page") page?: string, @Query("pageSize") pageSize?: string) { return this.service.ownReports(req.auth!.user, integer(page, 1, 100000), integer(pageSize, 25, 100)); }
   @Get(":id") details(@Param("id", ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest) { return this.service.ownReport(id, req.auth!.user); }

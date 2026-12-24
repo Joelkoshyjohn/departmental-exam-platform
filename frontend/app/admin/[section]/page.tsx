@@ -1,5 +1,7 @@
 import AdminSectionWorkspace from "../section-workspace";
 
+export const instant = false;
+
 const sections: Record<string, string> = {
   customers: "Customers",
   "question-bank": "Question bank",

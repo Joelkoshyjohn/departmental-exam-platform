@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import SiteNavigation from "./site-navigation";
 import SiteFooter from "./site-footer";
 import { LanguageProvider } from "./language-provider";
+import StudyLayout from "./study-layout";
 import "./globals.css";
 import { Manrope, Noto_Sans_Malayalam } from "next/font/google";
 
@@ -15,5 +16,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  return <html lang="en" data-scroll-behavior="smooth" className={`h-full antialiased ${premiumLatin.variable} ${premiumMalayalam.variable}`}><body className="flex min-h-screen flex-col"><LanguageProvider><Suspense fallback={<header aria-hidden="true" className="min-h-16 border-b border-blue-100 bg-white" />}><SiteNavigation /></Suspense>{children}<Suspense fallback={<footer className="mt-auto border-t border-blue-100 bg-white px-4 py-8 text-center text-sm text-slate-600"><p className="font-semibold text-slate-800">Departmental Exam Preparation Platform</p><p className="mx-auto mt-2 max-w-2xl leading-6">Independent platform. Not affiliated with, endorsed by, or operated by any government examination authority.</p></footer>}><SiteFooter /></Suspense></LanguageProvider></body></html>;
+  return <html lang="en" data-scroll-behavior="smooth" className={`h-full antialiased ${premiumLatin.variable} ${premiumMalayalam.variable}`}><body className="flex min-h-screen flex-col"><LanguageProvider><Suspense fallback={<header aria-hidden="true" className="min-h-16 border-b border-blue-100 bg-white" />}><SiteNavigation /></Suspense><Suspense fallback={<p className="mx-auto p-6" role="status">Loading page…</p>}><StudyLayout>{children}</StudyLayout></Suspense><SiteFooter /></LanguageProvider></body></html>;
 }

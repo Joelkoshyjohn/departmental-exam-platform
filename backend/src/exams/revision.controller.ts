@@ -6,13 +6,12 @@ import { CsrfGuard } from "../auth/csrf.guard";
 import { Roles } from "../auth/roles.decorator";
 import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
-import { VerifiedEmailGuard } from "../admin/verified-email.guard";
 import { BookmarkSearchDto, CreateBookmarkDto, StartRevisionDto } from "./revision.dto";
 import { ExamService } from "./exam.service";
 import { RevisionService } from "./revision.service";
 
 @Controller()
-@UseGuards(SessionGuard, VerifiedEmailGuard, RolesGuard, CsrfGuard)
+@UseGuards(SessionGuard, RolesGuard, CsrfGuard)
 @Roles(Role.CUSTOMER)
 export class RevisionController {
   constructor(private readonly revision: RevisionService, private readonly exams: ExamService) {}

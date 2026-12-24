@@ -50,14 +50,17 @@ test("subscription page displays current backend plans", async ({ page }) => {
   await expect(page.getByText(/checkout is not currently enabled/i).first()).toBeVisible();
 });
 
-test("registration validates password confirmation before sending credentials", async ({ page }) => {
+test("registration checks the eight-character minimum and provides a password visibility control", async ({ page }) => {
   await page.goto("/register");
   await page.getByLabel("Full name").fill("Browser Test User");
   await page.getByLabel("Email address").fill("browser-test@example.invalid");
-  await page.getByLabel(/^Password/).fill("a-long-test-password-1");
-  await page.getByLabel("Confirm password").fill("a-long-test-password-2");
-  await page.getByRole("button", { name: "Create customer account" }).click();
-  await expect(page.getByText("The passwords do not match.", { exact: true })).toBeVisible();
+  const password = page.getByLabel("Password", { exact: true });
+  await password.fill("7chars!");
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Use at least 8 characters for your password.");
+  await expect(page.getByLabel("Confirm password")).toHaveCount(0);
 });
 
 test("policy routes clearly remain pending owner approval", async ({ page }) => {
@@ -115,10 +118,11 @@ test("customer can complete practice, report a question, and review a server res
     const url = new URL(request.url());
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (request.isNavigationRequest()) return route.continue();
-    if (!["/auth/", "/examinations/", "/examination-attempts", "/subscriptions/", "/question-bank/", "/revision/"].some(prefix => url.pathname.startsWith(prefix))) return route.continue();
+    if (!["/auth/", "/examinations/", "/examination-attempts", "/subscriptions/", "/public/", "/question-bank/", "/revision/"].some(prefix => url.pathname.startsWith(prefix))) return route.continue();
     if (url.pathname === "/auth/login" && request.method() === "POST") return json({ user: { id: "customer-test", name: "Test Customer", role: "CUSTOMER" } });
     if (url.pathname === "/auth/me") return json({ user: { id: "customer-test", name: "Test Customer", email: "browser-test@example.invalid", role: "CUSTOMER", emailVerifiedAt: "2026-01-01T00:00:00.000Z" } });
-    if (url.pathname === "/examinations/catalog") return json([{ id: "KSR", code: "KSR", name: "KSR", exams: [{ id: examId, code: "MOP", name: "Manual of Office Procedure", subjects: [{ id: "subject", name: "General", topics: [{ id: topicId, name: "Office procedure" }], papers: [{ id: paperId, year: 2025, session: "Main", paperCode: "P1", questionCount: 1 }] }] }] }]);
+    if (url.pathname === "/public/subscriptions/plans") return json([]);
+    if (["/examinations/catalog", "/public/examinations/catalog"].includes(url.pathname)) return json([{ id: "KSR", code: "KSR", name: "KSR", exams: [{ id: examId, code: "MOP", name: "Manual of Office Procedure", subjects: [{ id: "subject", name: "General", topics: [{ id: topicId, name: "Office procedure" }], papers: [{ id: paperId, year: 2025, session: "Main", paperCode: "P1", questionCount: 1 }] }] }] }]);
     if (url.pathname === "/examination-attempts" && request.method() === "GET") return json({ items: [], page: 1, pageSize: 10, total: 0 });
     if (url.pathname === "/subscriptions/me") return json({ subscriptions: [], entitlements: [], trial: null, mobileVerifiedAt: null });
     if (url.pathname === "/subscriptions/notifications") return json({ items: [], page: 1, pageSize: 5, total: 0 });
@@ -143,7 +147,8 @@ test("customer can complete practice, report a question, and review a server res
   await page.getByLabel("Password").fill("synthetic-browser-test-password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await page.getByRole("link", { name: /Manual of Office Procedure/ }).click();
+  await page.getByRole("link", { name: "Browse examinations" }).click();
+  await page.getByRole("link", { name: "Open study workspace" }).click();
   await page.getByRole("button", { name: "Random practice" }).click();
   await expect(page.getByRole("heading", { name: "Question 1 of 1" })).toBeVisible();
   await page.getByLabel("Question language").selectOption("ML");
@@ -162,6 +167,7 @@ test("customer can complete practice, report a question, and review a server res
   await expect(page.getByRole("heading", { name: "Practice result" })).toBeVisible();
   await expect(page.getByText("1.000 / 1.000")).toBeVisible();
   await page.getByRole("link", { name: "Study this examination" }).click();
+  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Timed mock exam" }).click();
   await expect(page.getByText(/\d{2}:\d{2}/)).toBeVisible();
   await expect(page.getByRole("button", { name: /Question 1, unanswered/ })).toBeVisible();

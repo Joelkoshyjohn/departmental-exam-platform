@@ -6,7 +6,6 @@ import { CsrfGuard } from "../auth/csrf.guard";
 import { Roles } from "../auth/roles.decorator";
 import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
-import { VerifiedEmailGuard } from "../admin/verified-email.guard";
 import { AttemptLanguageDto, SaveAnswerDto, StartAttemptDto } from "./exam.dto";
 import { ExamService } from "./exam.service";
 
@@ -17,7 +16,7 @@ export class PublicExamsController {
 }
 
 @Controller()
-@UseGuards(SessionGuard, VerifiedEmailGuard, RolesGuard, CsrfGuard)
+@UseGuards(SessionGuard, RolesGuard, CsrfGuard)
 @Roles(Role.CUSTOMER)
 export class ExamsController {
   constructor(private readonly exams: ExamService) {}
@@ -48,7 +47,11 @@ export class ExamsController {
   @Patch("examination-attempts/:id/questions/:questionId/mark-review") mark(@Param("id", ParseUUIDPipe) id: string, @Param("questionId", ParseUUIDPipe) questionId: string, @Req() req: AuthenticatedRequest) { return this.exams.mark(req.auth!.user.id, id, questionId); }
   @Post("examination-attempts/:id/submit") submit(@Param("id", ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest) { return this.exams.submit(req.auth!.user.id, id); }
   @Get("examination-attempts/:id/result") result(@Param("id", ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest) { return this.exams.result(req.auth!.user.id, id); }
-  @Get("examination-attempts") history(@Req() req: AuthenticatedRequest, @Query("page") page?: string, @Query("pageSize") pageSize?: string) { return this.exams.history(req.auth!.user.id, integer(page, 1, 100000), integer(pageSize, 25, 100)); }
+  @Get("examination-attempts") history(@Req() req: AuthenticatedRequest, @Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("status") status?: string, @Query("examId") examId?: string) {
+    if (status && status !== "IN_PROGRESS") throw new BadRequestException("Invalid attempt status");
+    if (examId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(examId)) throw new BadRequestException("Invalid examination ID");
+    return this.exams.history(req.auth!.user.id, integer(page, 1, 100000), integer(pageSize, 25, 100), status === "IN_PROGRESS", examId);
+  }
 }
 
 function integer(raw: string | undefined, fallback: number, max: number) { if (raw === undefined) return fallback; const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > max) throw new BadRequestException("Pagination values are invalid"); return n; }
