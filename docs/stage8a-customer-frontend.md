@@ -35,7 +35,7 @@ Existing authenticated operations still require the HttpOnly session cookie. Mut
 - `cd backend && npm run test:integration` runs the database-backed suite using disposable schemas.
 - `cd backend && npm run build`
 
-Verification on 2026-12-24: backend unit tests 50/50, PostgreSQL integration tests 13/13, Playwright browser tests 4/4, frontend lint, frontend/backend production builds, and both npm security audits passed. Integration tests used the home-server PostgreSQL SSH tunnel at `127.0.0.1:15432` and a uniquely named disposable schema; it was removed after the run. No Prisma migration was needed.
+Verification on 2026-12-24: backend unit tests 50/50, PostgreSQL integration tests 13/13, Playwright browser tests 5/5, frontend lint, frontend/backend production builds, and both npm security audits passed. Integration tests used the home-server PostgreSQL SSH tunnel at `127.0.0.1:15432` and a uniquely named disposable schema; it was removed after the run. No Prisma migration was needed.
 
 The browser suite covers responsive landing navigation, English/Malayalam switching and Malayalam question rendering, axe WCAG 2.1 AA checks, registration password confirmation, policy-review notices, and a synthetic customer journey through login routing, practice answer feedback, bookmark/report actions, timed mock review markers and results. The authenticated browser journey intercepts API calls with clearly labelled test fixtures; it verifies frontend behavior and is not a real backend integration test. Existing PostgreSQL-backed backend tests cover the real APIs. Premium purchase, mobile OTP delivery and browser flows against a seeded backend still need a dedicated non-production environment. Razorpay transactions require Stage 7B TEST credentials and remain pending.
 
@@ -46,3 +46,11 @@ The browser suite covers responsive landing navigation, English/Malayalam switch
 - Notification preference controls are absent; customers can view and mark billing notices read.
 - Mobile verification uses the existing configurable OTP delivery service. Production is fail-closed unless a provider is configured; no production bypass is introduced.
 - Current public plan/catalog endpoints are read-only. All session, entitlement, scoring and publication decisions remain server-side.
+
+## Premium design review pass
+
+The visual redesign is scoped to `/` and `/subscriptions`. Their route-aware navigation and footer treatment changes only on those routes. The remaining customer pages retain their existing visual design pending owner approval. No authentication, attempt, pricing or billing logic changed.
+
+Desktop and mobile browser captures use the live public catalog and plan endpoints; they contain public configuration only. [Landing page — desktop](screenshots/stage8a-premium-home-desktop.png), [landing page — mobile](screenshots/stage8a-premium-home-mobile.png), [subscription page — desktop](screenshots/stage8a-premium-plans-desktop.png), and [subscription page — mobile](screenshots/stage8a-premium-plans-mobile.png).
+
+At capture time the backend returned 10 active category entries with no exam records linked to them, and no paid billing methods were enabled for the displayed plans. The UI reports these states directly. Administrator plan prices, 60-day paid terms, and trial duration are read from the backend.

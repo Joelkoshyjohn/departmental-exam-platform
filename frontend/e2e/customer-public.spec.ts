@@ -2,11 +2,14 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 test("landing page is responsive, independently branded and keyboard accessible", async ({ page }) => {
+  await page.route("http://127.0.0.1:3100/public/examinations/catalog", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id: "MOP", code: "MOP", name: "MOP", exams: [{ id: "exam-fixture", code: "MOP", name: "Manual of Office Procedure", subjects: [] }] }]) }));
+  await page.route("http://127.0.0.1:3100/public/subscriptions/plans", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id: "plan-fixture", package: { id: "package-fixture", code: "MOP", name: "MOP access" }, regularPricePaise: 12900, offerPricePaise: 9900, offerAvailable: true, accessDurationDays: 60, trialAvailable: true, trialDurationHours: 24, billingMethods: ["ONE_TIME"], categories: [], exams: [] }]) }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Prepare with a clear plan and steady progress." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Make every study session count." })).toBeVisible();
   await expect(page.getByText(/Not affiliated with, endorsed by, or operated by any government examination authority/i)).toBeVisible();
   await expect(page.getByText(/Kerala PSC/i)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Browse examination categories" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   const menu = page.getByRole("button", { name: "Menu" });
@@ -17,6 +20,17 @@ test("landing page is responsive, independently branded and keyboard accessible"
 
   const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(accessibility.violations).toEqual([]);
+});
+
+test("subscription page uses configured values and explains the trial", async ({ page }) => {
+  await page.route("http://127.0.0.1:3100/public/subscriptions/plans", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id: "plan-fixture", package: { id: "package-fixture", code: "MOP", name: "MOP access", description: "Configured MOP package" }, regularPricePaise: 12900, offerPricePaise: 9900, offerAvailable: true, accessDurationDays: 60, trialAvailable: true, trialDurationHours: 24, billingMethods: ["ONE_TIME", "AUTO_RENEW"], categories: [{ id: "cat", code: "MOP", name: "MOP" }], exams: [] }]) }));
+  await page.goto("/subscriptions");
+  await expect(page.getByRole("heading", { name: "Choose the examination access that fits your goals." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MOP access" })).toBeVisible();
+  await expect(page.getByText(/Save ₹30 · 23% off/)).toBeVisible();
+  await expect(page.getByText(/24-hour free trial/).first()).toBeVisible();
+  await expect(page.getByText(/without converting to paid access automatically/i)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("registration validates password confirmation before sending credentials", async ({ page }) => {
