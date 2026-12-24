@@ -84,7 +84,7 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
             return (
               <Link
                 aria-current={selected ? "page" : undefined}
-                className={`whitespace-nowrap rounded-md px-3 py-2 text-sm ${selected ? "bg-emerald-50 font-semibold text-emerald-900" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"}`}
+                className={`whitespace-nowrap rounded-md px-3 py-2 text-sm ${selected ? "bg-blue-50 font-semibold text-blue-900" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"}`}
                 href={item.href}
                 key={item.href}
               >

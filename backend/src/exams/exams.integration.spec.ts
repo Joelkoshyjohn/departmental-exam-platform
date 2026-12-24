@@ -54,6 +54,10 @@ test("customer examination workspaces, practice, mock security, scoring and owne
       assert.equal((await post(`${path}/publish`, { accessTier: "FREE_SAMPLE" }, adminAuth)).status, 201);
     }
     assert.equal((await fetch(`${root}/examinations/catalog`)).status, 401);
+    const publicCatalogResponse = await fetch(`${root}/public/examinations/catalog`); assert.equal(publicCatalogResponse.status, 200);
+    const publicCatalog = await publicCatalogResponse.json() as Array<{ code: string; exams: Array<{ id: string; subjects: Array<{ papers: Array<{ id: string }> }> }> }>;
+    assert.ok(publicCatalog.some(group => group.exams.some(item => item.id === exam.id)), "the public catalog uses configured examination records");
+    assert.equal(/correctOptionKey|questionText|passwordHash/.test(JSON.stringify(publicCatalog)), false, "public catalog does not contain answers or question content");
     const catalog = await fetch(`${root}/examinations/catalog`, { headers: headers() }).then(r => r.json()) as Array<{ code: string }>;
     assert.ok(catalog.some(c => c.code === "KSR"), "KSR Higher is exposed under the KSR workspace");
     const workspace = await fetch(`${root}/examinations/${exam.id}/workspace`, { headers: headers() }).then(r => r.json()) as { stats: { availablePapers: number; availableQuestions: number } };
@@ -116,7 +120,10 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     await post(`/admin/question-bank/questions/${premiumQuestion.id}/validate`, undefined, adminAuth); await post(`/admin/question-bank/questions/${premiumQuestion.id}/submit-review`, undefined, adminAuth); await post(`/admin/question-bank/questions/${premiumQuestion.id}/approve`, {}, reviewerAuth); await post(`/admin/question-bank/questions/${premiumQuestion.id}/publish`, { accessTier: "PREMIUM" }, adminAuth);
     assert.equal((await post(`/examinations/${exam.id}/practice`, { paperId: premiumPaper.id })).status, 403);
     assert.equal((await post("/subscriptions/trial", { packageId: "10000000-0000-4000-8000-000000000001" }, otherAuth)).status, 403, "verified email without verified mobile cannot start a trial");
-    const trialPackage = await db.subscriptionPackage.create({ data: { code: `TEST-${randomUUID().slice(0, 8)}`, name: "Synthetic trial package", categories: { create: { categoryId: category.id } }, plans: { create: { version: 1, regularPricePaise: 12900, offerPricePaise: 9900, accessDurationDays: 60, trialDurationHours: 24, trialEnabled: true, categories: { create: { categoryId: category.id } }, billingMethods: { create: [{ mode: "ONE_TIME" }, { mode: "AUTO_RENEW" }] } } } }, include: { plans: true } });
+    const trialPackage = await db.subscriptionPackage.create({ data: { code: `TEST-${randomUUID().slice(0, 8)}`, name: "Synthetic trial package", categories: { create: { categoryId: category.id } }, plans: { create: { version: 1, regularPricePaise: 12900, offerPricePaise: 9900, accessDurationDays: 60, trialDurationHours: 24, trialEnabled: true, promoStartsAt: new Date(Date.now() + 24 * 60 * 60_000), categories: { create: { categoryId: category.id } }, billingMethods: { create: [{ mode: "ONE_TIME" }, { mode: "AUTO_RENEW" }] } } } }, include: { plans: true } });
+    const publicPlansResponse = await fetch(`${root}/public/subscriptions/plans`); assert.equal(publicPlansResponse.status, 200);
+    const publicPlans = await publicPlansResponse.json() as Array<{ package: { id: string }; regularPricePaise: number; offerPricePaise: number; accessDurationDays: number }>;
+    const publicPlan = publicPlans.find(item => item.package.id === trialPackage.id); assert.ok(publicPlan); assert.equal(publicPlan?.regularPricePaise, 12900); assert.equal(publicPlan?.offerPricePaise, 12900, "inactive promotion is not shown as a current offer"); assert.equal(publicPlan?.accessDurationDays, 60);
     await db.verifiedMobileIdentity.create({ data: { userId: customer.id, phoneHash: randomBytes(32).toString("hex") } });
     const trialResponse = await post("/subscriptions/trial", { packageId: trialPackage.id });
     assert.equal(trialResponse.status, 201);

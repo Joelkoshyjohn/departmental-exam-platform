@@ -10,6 +10,12 @@ import { VerifiedEmailGuard } from "../admin/verified-email.guard";
 import { AttemptLanguageDto, SaveAnswerDto, StartAttemptDto } from "./exam.dto";
 import { ExamService } from "./exam.service";
 
+@Controller("public/examinations")
+export class PublicExamsController {
+  constructor(private readonly exams: ExamService) {}
+  @Get("catalog") catalog() { return this.exams.catalog(); }
+}
+
 @Controller()
 @UseGuards(SessionGuard, VerifiedEmailGuard, RolesGuard, CsrfGuard)
 @Roles(Role.CUSTOMER)

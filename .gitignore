@@ -4,7 +4,10 @@ backend/private-documents/
 
 # Next.js
 frontend/.next/
+frontend/.next-e2e/
 frontend/out/
+frontend/test-results/
+frontend/playwright-report/
 
 # Backend build output
 backend/dist/

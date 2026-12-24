@@ -10,7 +10,7 @@ export default function AboutPage() {
   return (
     <main className="flex-1 bg-slate-50 px-6 py-16 text-slate-900">
       <div className="mx-auto max-w-3xl">
-        <Link className="text-sm font-medium text-emerald-700 hover:underline" href="/">Back to home</Link>
+        <Link className="text-sm font-medium text-blue-700 hover:underline" href="/">Back to home</Link>
         <h1 className="mt-8 text-4xl font-semibold tracking-tight">About the platform</h1>
         <p className="mt-6 text-lg leading-8 text-slate-600">Departmental Exam Preparation Platform is an independent study service for departmental examinations.</p>
         <section className="mt-10 space-y-3">

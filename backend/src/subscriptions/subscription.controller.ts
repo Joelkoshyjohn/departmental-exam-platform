@@ -61,6 +61,12 @@ export class SubscriptionController {
   verifyPayment(@Param("id", ParseUUIDPipe) id: string, @Body() body: VerifyPaymentDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.verifyOneTimePayment(req.auth!.user.id, id, body); }
 }
 
+@Controller("public/subscriptions")
+export class PublicSubscriptionController {
+  constructor(private readonly subscriptions: SubscriptionService) {}
+  @Get("plans") plans() { return this.subscriptions.plans(); }
+}
+
 @Controller("subscriptions/razorpay/webhook")
 export class RazorpayWebhookController {
   constructor(private readonly subscriptions: SubscriptionService) {}

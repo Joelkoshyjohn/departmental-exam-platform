@@ -6,6 +6,8 @@ Apply the additive migration from `backend/` with `npm run db:migrate:deploy`. I
 
 ## Customer endpoints
 
+`GET /public/subscriptions/plans` is an unauthenticated read-only catalog for the public pricing page. It returns active plan/package names, current configured regular/offer prices, duration, trial availability and enabled payment methods. It does not return customer purchase records or provider secrets.
+
 All endpoints require a customer session and verified email. Mutating requests also require the existing CSRF cookie and `X-CSRF-Token` header.
 
 | Method and path | Purpose |

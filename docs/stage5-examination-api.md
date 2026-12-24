@@ -4,6 +4,7 @@ All endpoints require a verified customer session. State-changing requests requi
 
 | Method | Route | Purpose |
 |---|---|---|
+| `GET` | `/public/examinations/catalog` | Public safe catalog metadata and published free-sample paper/question counts; no question text or answer keys |
 | `GET` | `/examinations/catalog` | Active workspaces, exams, subjects, topics, published free-sample papers and counts |
 | `GET` | `/examinations/:examId/workspace` | Exam catalog and actual customer progress counts |
 | `GET` | `/examinations/:examId/papers` | Published papers; filters `year`, `session`, `subjectId`, `topicId`, `paperCode` |

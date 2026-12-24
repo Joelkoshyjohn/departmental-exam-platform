@@ -54,7 +54,7 @@ export default function ResetPasswordForm({ apiUrl }: { apiUrl: string }) {
         New password
         <input
           autoComplete="new-password"
-          className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+          className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/20"
           maxLength={128}
           minLength={12}
           onChange={(event) => setPassword(event.target.value)}
@@ -67,7 +67,7 @@ export default function ResetPasswordForm({ apiUrl }: { apiUrl: string }) {
         Confirm new password
         <input
           autoComplete="new-password"
-          className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+          className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/20"
           maxLength={128}
           minLength={12}
           onChange={(event) => setConfirmation(event.target.value)}
@@ -76,7 +76,7 @@ export default function ResetPasswordForm({ apiUrl }: { apiUrl: string }) {
           value={confirmation}
         />
       </label>
-      <button className="w-full rounded-md bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60" disabled={submitting} type="submit">
+      <button className="w-full rounded-md bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60" disabled={submitting} type="submit">
         {submitting ? "Resetting…" : "Reset password"}
       </button>
       {error && <p aria-live="polite" className="text-sm text-red-700">{error}</p>}

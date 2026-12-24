@@ -39,7 +39,7 @@ export default function VerifyEmailForm({ apiUrl }: VerifyEmailFormProps) {
       <p className="mt-4 text-slate-600">{message}</p>
       {token.length === 43 && !verified && (
         <button
-          className="mt-6 rounded-md bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60"
+          className="mt-6 rounded-md bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60"
           disabled={submitting}
           onClick={verifyEmail}
           type="button"
@@ -48,7 +48,7 @@ export default function VerifyEmailForm({ apiUrl }: VerifyEmailFormProps) {
         </button>
       )}
       {verified && (
-        <Link className="mt-6 inline-block rounded-md bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800" href="/">
+        <Link className="mt-6 inline-block rounded-md bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800" href="/">
           Return to the platform
         </Link>
       )}

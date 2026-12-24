@@ -6,7 +6,7 @@ import { VerifiedEmailGuard } from "../admin/verified-email.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
-import { AdminSubscriptionController, AdminSubscriptionOperationsController, SubscriptionController, RazorpayWebhookController } from "./subscription.controller";
+import { AdminSubscriptionController, AdminSubscriptionOperationsController, PublicSubscriptionController, SubscriptionController, RazorpayWebhookController } from "./subscription.controller";
 import { ConfiguredMobileOtpDeliveryService, MobileIdentityService } from "./mobile-identity.service";
 import { PaymentGatewayReadiness } from "./payment-gateway";
 import { SubscriptionService } from "./subscription.service";
@@ -16,7 +16,7 @@ import { BillingNotificationService } from "./billing-notification.service";
 
 @Module({
   imports: [PrismaModule, AuthModule],
-  controllers: [SubscriptionController, AdminSubscriptionController, AdminSubscriptionOperationsController, RazorpayWebhookController],
+  controllers: [SubscriptionController, PublicSubscriptionController, AdminSubscriptionController, AdminSubscriptionOperationsController, RazorpayWebhookController],
   providers: [SubscriptionService, SubscriptionEntitlementService, BillingNotificationService, MobileIdentityService, ConfiguredMobileOtpDeliveryService, PaymentGatewayReadiness, RazorpayApi, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
   exports: [SubscriptionEntitlementService],
 })

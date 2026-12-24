@@ -34,7 +34,7 @@ export default function ForgotPasswordForm({ apiUrl }: { apiUrl: string }) {
         Email address
         <input
           autoComplete="email"
-          className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+          className="mt-2 block w-full rounded-md border border-slate-300 px-3 py-2.5 text-base outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/20"
           maxLength={320}
           onChange={(event) => setEmail(event.target.value)}
           required
@@ -42,11 +42,11 @@ export default function ForgotPasswordForm({ apiUrl }: { apiUrl: string }) {
           value={email}
         />
       </label>
-      <button className="w-full rounded-md bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60" disabled={submitting} type="submit">
+      <button className="w-full rounded-md bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60" disabled={submitting} type="submit">
         {submitting ? "Sending…" : "Send reset instructions"}
       </button>
       {message && <p aria-live="polite" className="text-sm text-slate-600">{message}</p>}
-      <Link className="block text-center text-sm font-medium text-emerald-800 hover:underline" href="/login">Back to login</Link>
+      <Link className="block text-center text-sm font-medium text-blue-800 hover:underline" href="/login">Back to login</Link>
     </form>
   );
 }
