@@ -183,7 +183,7 @@ function Review() {
       <p className="mt-3 text-sm">Official answer: <strong>{version.correctOptionKey ?? "Unavailable"}</strong>. Source page {version.sourcePage ?? "unavailable"}. Answer-key page {version.officialAnswerKeyPage ?? "unavailable"}.</p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">{[["Question paper", evidence.sourceDocuments.question], ["Answer key", evidence.sourceDocuments.answerKey]].map(([title, raw]) => {
         const document = raw as Evidence | null;
-        return <div className="rounded-xl border p-3 text-sm" key={String(title)}><h3 className="font-bold">{String(title)}</h3>{document ? <><p>{document.sourceOwner} ? {document.provenance}</p><p>Permission: {document.reproductionPermissionStatus.replaceAll("_", " ")}</p><p className="break-words">{document.permissionEvidenceRef}</p><a className="mt-2 inline-block font-semibold text-blue-800 underline" href={`${apiDefault}/admin/question-bank/documents/${document.id}`}>Download source</a></> : <p>No document attached.</p>}</div>;
+        return <div className="rounded-xl border p-3 text-sm" key={String(title)}><h3 className="font-bold">{String(title)}</h3>{document ? <><p>{document.sourceOwner} · {document.provenance}</p><p>Permission: {document.reproductionPermissionStatus.replaceAll("_", " ")}</p><p className="break-words">{document.permissionEvidenceRef}</p><a className="mt-2 inline-block font-semibold text-blue-800 underline" href={`${apiDefault}/admin/question-bank/documents/${document.id}`}>Download source</a></> : <p>No document attached.</p>}</div>;
       })}</div>
       <form className="mt-5 grid gap-3" key={detail.id} onSubmit={event => {
         event.preventDefault();

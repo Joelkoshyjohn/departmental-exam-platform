@@ -60,6 +60,27 @@ npm run test:e2e -- e2e/stage8c-live.spec.ts
 
 The live test starts Nest on port 4100 and Next on port 3100 and uses disposable test accounts and content. Start it after backend database tests finish to avoid the Prisma migration advisory lock. Keep actual payment and SMS provider credentials out of the test configuration. Gateway transactions require a separate authorized Razorpay Test Mode run.
 
+The administrator browser test uses two administrator fixtures in its disposable schema. It exercises TOTP enrollment in the browser and independent review and publication. The interactive provisioning command is for authorized operators and is not invoked against the shared public schema by automated tests.
+
+## Verification results
+
+| Check | Result |
+| --- | --- |
+| Backend unit tests | 52 passed. |
+| PostgreSQL integration | 14 passed through the home-server SSH tunnel, including recovery, MFA and role guards, ClamAV, multipart import, independent review, immutable correction history, scoring and entitlement checks. The existing `pg` overlapping-query deprecation warning remains. |
+| Public and fixture browser checks | Six fixture tests and one live pricing check passed. The test against the public plans endpoint verified the five configured prices and the 60-day and 24-hour terms. |
+| Live customer browser journey | Registered and signed in with an eight-character password while email remained unverified. Opened a published workspace, saved and replayed an answer, reported a question, received a scored result, switched bookmark language, removed the bookmark, and viewed performance history. Changed the password, confirmed the old password and session were rejected, then signed out. Premium content was excluded. |
+| Live administrator browser journey | Enrolled two administrator fixtures in TOTP, opened the console, configured a test exam, independently reviewed and published bilingual content, and confirmed customer and missing-CSRF requests were rejected. |
+| Builds, lint and dependency audits | Frontend lint and both production builds passed. Both dependency audits reported zero vulnerabilities. |
+| Database safety | Public migration status showed 18 applied and none pending. Cleanup dropped only disposable schemas confirmed to belong to Stage 8C. Older test-like schemas were left in place. The shared catalog still has zero examinations and questions, with all five configured packages present. |
+
+## Remaining operational work
+
+- Catalog creation and package mapping changes require owner approval. The shared database has no examination content to study yet.
+- Real Razorpay TEST transactions, including provider-side AutoPay, refunds and reconciliation, remain unverified. Live checkout remains disabled.
+- Public email and mobile OTP delivery depend on approved provider configuration. Automated recovery and trial tests use controlled data and do not verify external delivery.
+- Public support contact details and legal policy text still require owner approval.
+
 ## Screenshots
 
 | Screen | Desktop | Mobile |
@@ -68,3 +89,4 @@ The live test starts Nest on port 4100 and Next on port 3100 and uses disposable
 | Registration | [Desktop](screenshots/stage8c-register-desktop.png) | [Mobile](screenshots/stage8c-register-mobile.png) |
 | Subscription plans | [Desktop](screenshots/stage8c-plans-desktop.png) | [Mobile](screenshots/stage8c-plans-mobile.png) |
 | Administrator overview (isolated fixture) | [Desktop](screenshots/stage8c-admin-desktop.png) | [Mobile](screenshots/stage8c-admin-mobile.png) |
+| Customer dashboard (isolated fixture) | [Desktop](screenshots/stage8c-dashboard-desktop.png) | [Mobile](screenshots/stage8c-dashboard-mobile.png) |

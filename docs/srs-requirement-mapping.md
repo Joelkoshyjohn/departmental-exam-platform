@@ -137,3 +137,5 @@ No Stage 8B Prisma migration was required. The home-server database remained at 
 | Plans and entitlements | Five configured plans shown separately from unpublished catalog content. Trial email/mobile checks, purchase restrictions and premium access are enforced by the existing API. | Authorized Razorpay TEST transactions and applicable live provider checks. |
 
 See the [Stage 8C operations and API guide](stage8c-operations.md).
+
+Stage 8C verification passed with 52 backend unit tests, 14 PostgreSQL integration tests, six fixture-browser checks, a live public pricing check and a live customer/administrator journey. The live journey covers eight-character customer registration and unverified sign-in, TOTP enrollment, independent publication, customer study and revision, and premium and administrator access boundaries. The live test uses disposable PostgreSQL data. See the [verification results and remaining operational work](stage8c-operations.md#verification-results).
