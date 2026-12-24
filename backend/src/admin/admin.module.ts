@@ -20,10 +20,12 @@ import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
 import { AdminQuestionCorrectionsController, CustomerQuestionReportsController } from "./question-corrections.controller";
 import { QuestionCorrectionsService } from "./question-corrections.service";
 import { SubscriptionsModule } from "../subscriptions/subscriptions.module";
+import { AdminOperationsController } from "./admin-operations.controller";
+import { AdminOperationsService } from "./admin-operations.service";
 
 @Module({
   imports: [PrismaModule, AuthModule, SubscriptionsModule],
-  controllers: [AdminController, QuestionBankController, QuestionBankImportController, QuestionBankWorkflowController, PublicQuestionBankController, CustomerQuestionReportsController, AdminQuestionCorrectionsController],
-  providers: [AdminAuditService, QuestionBankService, QuestionBankImportService, QuestionBankWorkflowService, QuestionCorrectionsService, ClamAvScannerService, PrivateDocumentStorageService, DocumentSecurityService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
+  controllers: [AdminController, AdminOperationsController, QuestionBankController, QuestionBankImportController, QuestionBankWorkflowController, PublicQuestionBankController, CustomerQuestionReportsController, AdminQuestionCorrectionsController],
+  providers: [AdminAuditService, AdminOperationsService, QuestionBankService, QuestionBankImportService, QuestionBankWorkflowService, QuestionCorrectionsService, ClamAvScannerService, PrivateDocumentStorageService, DocumentSecurityService, AdminMfaGuard, VerifiedEmailGuard, SessionGuard, RolesGuard, CsrfGuard],
 })
 export class AdminModule {}

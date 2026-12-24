@@ -287,6 +287,16 @@ export class SubscriptionService {
     } catch (error) { if (uniqueConflict(error) || transactionConflict(error)) throw new ConflictException("Package plan changed concurrently"); throw error; }
   }
 
+  async setPackageAvailability(packageId: string, isActive: boolean, actor: AuthenticatedUser) {
+    const pkg = await this.prisma.subscriptionPackage.findUnique({ where: { id: packageId }, select: { id: true, isActive: true, archivedAt: true } });
+    if (!pkg || pkg.archivedAt) throw new NotFoundException("Package not found");
+    return this.prisma.$transaction(async tx => {
+      const updated = await tx.subscriptionPackage.update({ where: { id: packageId }, data: { isActive } });
+      await tx.adminAuditLog.create({ data: { actorUserId: actor.id, targetType: "subscription_package", targetRecordId: packageId, action: "subscription.package.availability.changed", metadata: { isActive } } });
+      return updated;
+    });
+  }
+
   async adminPackages(page: number, pageSize: number, search?: string, includeArchived = false) {
     const where = { ...(includeArchived ? {} : { isActive: true, archivedAt: null }), ...(search ? { OR: [{ name: { contains: search, mode: "insensitive" as const } }, { code: { contains: search, mode: "insensitive" as const } }] } : {}) };
     const [items, total] = await this.prisma.$transaction([this.prisma.subscriptionPackage.findMany({ where, orderBy: { name: "asc" }, skip: (page - 1) * pageSize, take: pageSize, include: { plans: { orderBy: { version: "desc" }, include: planInclude } } }), this.prisma.subscriptionPackage.count({ where })]);

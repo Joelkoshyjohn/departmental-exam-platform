@@ -33,6 +33,23 @@ test("subscription page uses configured values and explains the trial", async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("subscription page displays current backend plans", async ({ page }) => {
+  test.skip(process.env.DEP_E2E_REAL_API !== "true", "Run with DEP_E2E_REAL_API=true and a reachable local API to verify live configured plans.");
+  await page.route("http://127.0.0.1:3100/public/subscriptions/plans", async route => {
+    const response = await route.fetch({ url: "http://127.0.0.1:4000/public/subscriptions/plans" });
+    await route.fulfill({ response });
+  });
+  await page.goto("/subscriptions");
+  for (const name of ["MOP", "Account Test Higher & Lower", "Attenders Eligibility Test", "KER", "Executive"]) {
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  await expect(page.getByText("₹99", { exact: true })).toBeVisible();
+  await expect(page.getByText("₹129", { exact: true })).toBeVisible();
+  await expect(page.getByText(/60 days/).first()).toBeVisible();
+  await expect(page.getByText(/24-hour free trial/).first()).toBeVisible();
+  await expect(page.getByText(/checkout is not currently enabled/i).first()).toBeVisible();
+});
+
 test("registration validates password confirmation before sending credentials", async ({ page }) => {
   await page.goto("/register");
   await page.getByLabel("Full name").fill("Browser Test User");
@@ -54,6 +71,28 @@ test("policy routes clearly remain pending owner approval", async ({ page }) => 
   await expect(page.getByRole("heading", { name: "Refund policy" })).toBeVisible();
   await page.goto("/cancellation-policy");
   await expect(page.getByRole("heading", { name: "Cancellation policy" })).toBeVisible();
+});
+
+test("administrator dashboard and customer list render backend-shaped data without sensitive fields", async ({ page }) => {
+  await page.route("http://127.0.0.1:3100/**", async route => {
+    if (route.request().isNavigationRequest()) return route.continue();
+    const url = new URL(route.request().url());
+    const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    if (url.pathname === "/auth/me") return json({ user: { id: "admin-test", name: "Admin Test", email: "admin@example.invalid", role: "ADMIN", emailVerifiedAt: "2026-01-01T00:00:00.000Z" } });
+    if (url.pathname === "/admin/profile") return json({ user: { id: "admin-test", name: "Admin Test", email: "admin@example.invalid", role: "ADMIN" } });
+    if (url.pathname === "/admin/dashboard") return json({ generatedAt: "2026-01-01T00:00:00.000Z", customers: { total: 12, verified: 10, unverified: 2 }, subscriptions: { active: 3, freeTrials: 1 }, catalog: { examinations: 2, papers: 4 }, questions: { total: 20, drafts: 5, published: 10, awaitingReview: 2 }, customerReports: { awaitingReview: 1 }, imports: { IMPORTED: 2, FAILED: 0 }, payments: { successful: 2, failed: 0, pending: 1, grossPaise: 29800, refundsPaise: 0, netPaise: 29800 } });
+    if (url.pathname === "/admin/customers") return json({ items: [{ id: "customer-test", name: "Synthetic customer", email: "customer@example.invalid", emailVerifiedAt: "2026-01-01T00:00:00.000Z", mobileVerified: true, createdAt: "2026-01-01T00:00:00.000Z", _count: { examAttempts: 2, subscriptions: 1 } }], page: 1, pageSize: 25, total: 1, pageCount: 1 });
+    if (url.pathname === "/admin/customers/customer-test") return json({ id: "customer-test", name: "Synthetic customer", email: "customer@example.invalid", emailVerifiedAt: "2026-01-01T00:00:00.000Z", mobileVerified: true, subscriptions: [], examAttempts: [], _count: { examAttempts: 2, questionReports: 0 } });
+    return route.continue();
+  });
+  await page.goto("/admin");
+  await expect(page.getByRole("heading", { name: "Administrator overview" })).toBeVisible();
+  await expect(page.getByText("12", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Customers" }).click();
+  await expect(page.getByRole("heading", { name: "Customer management" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Synthetic customer" })).toBeVisible();
+  await page.getByRole("button", { name: "Synthetic customer" }).click();
+  await expect(page.getByText("Mobile: verified")).toBeVisible();
 });
 
 test("customer can complete practice, report a question, and review a server result", async ({ page }) => {

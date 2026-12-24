@@ -9,10 +9,16 @@ type AdminUser = { id: string; name: string; email: string; role: "ADMIN" | "SUP
 const navigation = [
   { label: "Dashboard", href: "/admin" },
   { label: "Customers", href: "/admin/customers" },
+  { label: "Examinations", href: "/admin/exams" },
   { label: "Question bank", href: "/admin/question-bank" },
-  { label: "Exams", href: "/admin/exams" },
+  { label: "Import centre", href: "/admin/imports" },
+  { label: "Review & publishing", href: "/admin/review" },
+  { label: "Question reports", href: "/admin/reports" },
   { label: "Subscriptions", href: "/admin/subscriptions" },
+  { label: "Payments", href: "/admin/payments" },
+  { label: "Refunds", href: "/admin/refunds" },
   { label: "Analytics", href: "/admin/analytics" },
+  { label: "Audit logs", href: "/admin/audit-logs" },
   { label: "Settings", href: "/admin/settings" },
 ];
 
@@ -78,7 +84,7 @@ export default function AdminShell({ apiUrl, children }: { apiUrl: string; child
           <Link className="font-semibold tracking-tight" href="/admin">Departmental Exam Preparation Platform</Link>
           <p className="mt-1 text-xs text-slate-500">Administrator console</p>
         </div>
-        <nav aria-label="Administrator navigation" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:overflow-visible">
+        <nav aria-label="Administrator navigation" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:max-h-[calc(100vh-90px)] lg:flex-col lg:overflow-y-auto">
           {navigation.map((item) => {
             const selected = pathname === item.href;
             return (

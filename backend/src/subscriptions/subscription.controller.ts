@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post, Query, Req, Res, UnauthorizedException, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UnauthorizedException, UseGuards } from "@nestjs/common";
 import type { RawBodyRequest } from "@nestjs/common";
 import type { Request } from "express";
 import type { Response } from "express";
@@ -12,7 +12,7 @@ import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
 import { VerifiedEmailGuard } from "../admin/verified-email.guard";
 import { AdminMfaGuard } from "../admin/admin-mfa.guard";
-import { BillingMethodConfigDto, ConfirmMobileVerificationDto, CreatePackageDto, CreatePlanVersionDto, EntitlementOverrideDto, MobileVerificationDto, PackageSearchDto, PaymentAdminQueryDto, PaymentHistoryQueryDto, PurchaseIntentDto, ReconciliationRequestDto, RefundRequestDto, StartTrialDto, VerifyPaymentDto } from "./subscription.dto";
+import { BillingMethodConfigDto, ConfirmMobileVerificationDto, CreatePackageDto, CreatePlanVersionDto, EntitlementOverrideDto, MobileVerificationDto, PackageAvailabilityDto, PackageSearchDto, PaymentAdminQueryDto, PaymentHistoryQueryDto, PurchaseIntentDto, ReconciliationRequestDto, RefundRequestDto, StartTrialDto, VerifyPaymentDto } from "./subscription.dto";
 import { MobileIdentityService } from "./mobile-identity.service";
 import { SubscriptionService } from "./subscription.service";
 import { BillingNotificationService } from "./billing-notification.service";
@@ -85,6 +85,7 @@ export class AdminSubscriptionController {
 
   @Get() packages(@Query() query: PackageSearchDto) { if (query.search && query.search.length > 200) throw new BadRequestException("Search is too long"); return this.subscriptions.adminPackages(query.page, query.pageSize, query.search, query.includeArchived); }
   @Post() createPackage(@Body() body: CreatePackageDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.createPackage(body, req.auth!.user); }
+  @Patch(":id/availability") setPackageAvailability(@Param("id", ParseUUIDPipe) id: string, @Body() body: PackageAvailabilityDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.setPackageAvailability(id, body.isActive, req.auth!.user); }
   @Post(":id/plan-versions") createVersion(@Param("id", ParseUUIDPipe) id: string, @Body() body: CreatePlanVersionDto, @Req() req: AuthenticatedRequest) { return this.subscriptions.createPlanRevision(id, body, req.auth!.user); }
 }
 

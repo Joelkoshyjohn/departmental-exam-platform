@@ -106,3 +106,7 @@ export class PackageSearchDto extends PageQueryDto {
   @Transform(({ value }) => value === true || value === "true")
   @IsBoolean() @IsOptional() includeArchived?: boolean;
 }
+
+export class PackageAvailabilityDto {
+  @IsBoolean() isActive!: boolean;
+}
