@@ -90,6 +90,9 @@ test("administrator publication and unverified customer learning in a disposable
       await expect(page).toHaveURL(/\/admin\/mfa\/enroll$/);
       expect((await browserRequest(page, "/admin/dashboard")).status).toBe(401);
       await page.getByRole("button", { name: "Set up authenticator" }).click();
+      const qr = page.getByRole("img", { name: "Authenticator setup QR code" });
+      await expect(qr).toBeVisible();
+      await expect.poll(() => qr.evaluate(image => image instanceof HTMLImageElement ? image.naturalWidth : 0)).toBeGreaterThan(0);
       const setup = page.locator("code").first();
       await expect(setup).toBeVisible();
       const secret = (await setup.innerText()).trim();

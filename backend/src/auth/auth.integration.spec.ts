@@ -542,9 +542,9 @@ test("administrator MFA challenges verify TOTP once and consume recovery codes o
   }
 });
 
-test("administrator enrollment stores encrypted TOTP and hash-only recovery codes", async () => {
+test("administrator enrollment fails closed without a valid key, then stores encrypted TOTP and hash-only recovery codes", async () => {
   const previousKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
-  process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
   const app = await createApplication();
   let userId: string | undefined;
   try {
@@ -555,6 +555,16 @@ test("administrator enrollment stores encrypted TOTP and hash-only recovery code
     const user = await prisma.user.create({ data: { name: "Enrollment Integration", email, passwordHash: await argon2.hash(password), role: Role.ADMIN, emailVerifiedAt: new Date(), mfaEnrollmentAuthorizedAt: new Date() }, select: { id: true } });
     userId = user.id;
     const post = (path: string, body: unknown) => fetch(`${baseUrlFor(app)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: configuredWebOrigin() }, body: JSON.stringify(body) });
+    for (const key of [undefined, "invalid-key"]) {
+      if (key === undefined) delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
+      else process.env.ADMIN_MFA_ENCRYPTION_KEY = key;
+      const blocked = await post("/auth/login", { email, password });
+      assert.equal(blocked.status, 503);
+      assert.equal(blocked.headers.getSetCookie().length, 0);
+      assert.deepEqual(await blocked.json(), { statusCode: 503, message: "Administrator MFA is unavailable", error: "Service Unavailable" });
+    }
+    assert.equal(await prisma.adminMfaChallenge.count({ where: { userId } }), 0);
+    process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     const login = await post("/auth/login", { email, password });
     assert.equal(login.status, 200);
     const challenge = await login.json() as { purpose: string; challengeToken: string };

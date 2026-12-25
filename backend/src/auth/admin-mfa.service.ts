@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, Logger, type OnModuleInit, ServiceUnavailableException } from "@nestjs/common";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { generateSecret, generateURI } from "otplib";
 import { verifyTotp } from "./totp";
@@ -12,13 +12,22 @@ const recoveryCount = 10;
 const issuer = "Departmental Exam Platform";
 
 @Injectable()
-export class AdminMfaService {
+export class AdminMfaService implements OnModuleInit {
+  private readonly logger = new Logger(AdminMfaService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
-  encryptionConfigured(): boolean { return Boolean(this.key()); }
+  onModuleInit() {
+    if (!this.encryptionConfigured()) {
+      const issue = process.env.ADMIN_MFA_ENCRYPTION_KEY ? "must be a base64-encoded 32-byte key" : "is missing";
+      this.logger.warn(`Administrator MFA unavailable: ADMIN_MFA_ENCRYPTION_KEY ${issue}.`);
+    }
+  }
+
+  encryptionConfigured(): boolean { return this.readKey() !== null; }
 
   async beginLogin(user: { id: string; email: string; role: Role; mfaEnabledAt: Date | null; mfaSecretEncrypted: string | null; mfaEnrollmentAuthorizedAt: Date | null }) {
-    if (!this.key()) throw new ServiceUnavailableException("Administrator MFA is unavailable");
+    this.key();
     const enabled = Boolean(user.mfaEnabledAt && user.mfaSecretEncrypted);
     const authorized = user.mfaEnrollmentAuthorizedAt && Date.now() - user.mfaEnrollmentAuthorizedAt.getTime() < 24 * 60 * 60_000;
     if (!enabled && !authorized) throw new ForbiddenException("Administrator MFA enrollment is required");
@@ -115,7 +124,7 @@ export class AdminMfaService {
   }
 
   private async challenge(token: string, purpose: AdminMfaChallengePurpose): Promise<any> {
-    if (!this.key()) throw new ServiceUnavailableException("Administrator MFA is unavailable");
+    this.key();
     const challenge = await this.prisma.adminMfaChallenge.findUnique({
       where: { tokenHash: hashSecret(token) },
       include: { user: { select: { id: true, email: true, role: true, emailVerifiedAt: true, mfaEnabledAt: true, mfaSecretEncrypted: true, mfaLastUsedStep: true, mfaEnrollmentAuthorizedAt: true } } },
@@ -125,11 +134,17 @@ export class AdminMfaService {
   }
 
   private key(): Buffer {
-    const value = process.env.ADMIN_MFA_ENCRYPTION_KEY;
-    if (!value) { if (process.env.NODE_ENV === "production") throw new ServiceUnavailableException("Administrator MFA is unavailable"); throw new ServiceUnavailableException("Administrator MFA encryption key is not configured"); }
-    const key = Buffer.from(value, "base64");
-    if (key.length !== 32 || key.toString("base64").replace(/=+$/, "") !== value.replace(/=+$/, "")) throw new ServiceUnavailableException("Administrator MFA encryption key is invalid");
+    const key = this.readKey();
+    if (!key) throw new ServiceUnavailableException("Administrator MFA is unavailable");
     return key;
+  }
+
+  private readKey(): Buffer | null {
+    const value = process.env.ADMIN_MFA_ENCRYPTION_KEY;
+    if (!value) return null;
+    const key = Buffer.from(value, "base64");
+    const canonical = key.toString("base64");
+    return key.length === 32 && (value === canonical || value === canonical.slice(0, -1)) ? key : null;
   }
 
   private encrypt(plain: string): string {

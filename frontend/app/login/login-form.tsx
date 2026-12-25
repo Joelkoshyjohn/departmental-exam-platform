@@ -38,6 +38,7 @@ export default function LoginForm({ apiUrl, administrator = false }: { apiUrl: s
         else if (response.status === 403 && message === "Email verification required") setError("Verify your email before signing in. Use the verification email or request a new one.");
         else if (response.status === 403 && message === "Administrator MFA enrollment is required") setError("Ask an authorized server operator to enable authenticator setup for your account.");
         else if (response.status === 403) setError("Sign-in was blocked. Check that you are using the configured website address.");
+        else if (response.status === 503 && message === "Administrator MFA is unavailable") setError("Administrator verification is temporarily unavailable. Contact an authorized server operator.");
         else setError("Sign-in is temporarily unavailable. Try again shortly.");
         return;
       }
