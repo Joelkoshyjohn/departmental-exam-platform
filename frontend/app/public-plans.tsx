@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
-type Plan = {
+export type Plan = {
   id: string;
   package: { code: string; name: string; description?: string | null };
   regularPricePaise: number;
@@ -18,7 +18,7 @@ type Plan = {
   exams: Array<{ id: string; code: string; name: string }>;
 };
 
-const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(paise / 100);
+export const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(paise / 100);
 
 export default function PublicPlans({ variant = "landing" }: { variant?: "landing" | "pricing" }) {
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -29,9 +29,8 @@ export default function PublicPlans({ variant = "landing" }: { variant?: "landin
   if (state === "error") return <p role="status" className="premium-data-message">Current plan details are temporarily unavailable. Please try again later.</p>;
   if (!plans.length) return <p className="premium-data-message">There are no active plans to display right now.</p>;
 
-  const visiblePlans = variant === "landing" ? plans.slice(0, 3) : plans;
   return <div className={`premium-pricing-grid ${variant === "landing" ? "premium-pricing-grid--landing" : ""}`}>
-    {visiblePlans.map(plan => {
+    {plans.map(plan => {
       const saving = Math.max(0, plan.regularPricePaise - plan.offerPricePaise);
       const discount = plan.regularPricePaise > 0 ? Math.round(saving / plan.regularPricePaise * 100) : 0;
       const inclusions = [...plan.exams.map(exam => exam.name), ...plan.categories.map(category => category.name)].filter((item, index, all) => all.indexOf(item) === index).slice(0, 3);
@@ -51,7 +50,7 @@ export default function PublicPlans({ variant = "landing" }: { variant?: "landin
         <div className="premium-pricing-card__actions">
           {variant === "pricing" && plan.billingMethods.length === 0 && <span className="premium-pricing-card__unavailable">Paid checkout is not currently enabled for this plan.</span>}
           {variant === "pricing" && plan.billingMethods.length > 0 && <Link className="premium-button premium-button--blue" href="#customer-checkout">Continue to checkout options <ArrowIcon /></Link>}
-          {variant === "landing" && <Link className="premium-button premium-button--blue" href="/subscriptions">View plan options <ArrowIcon /></Link>}
+          <Link className={`premium-button premium-button--${variant === "landing" ? "blue" : "soft"}`} href={`/examinations/packages/${encodeURIComponent(plan.package.code)}`}>Open examination package <ArrowIcon /></Link>
           {variant === "pricing" && plan.trialAvailable && <Link className={`premium-button ${plan.billingMethods.length > 0 ? "premium-button--soft" : "premium-button--blue"}`} href="/account">Check trial eligibility</Link>}
         </div>
       </article>;

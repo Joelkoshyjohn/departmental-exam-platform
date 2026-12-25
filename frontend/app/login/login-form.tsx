@@ -27,26 +27,33 @@ export default function LoginForm({ apiUrl, administrator = false }: { apiUrl: s
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
       if (!response.ok) {
-        setError(
-          response.status === 503
-            ? "Administrator access is unavailable until multifactor authentication is enabled."
-            : response.status === 403
-              ? "We couldn’t sign you in. Check your email verification or contact support."
-              : response.status === 429 ? "Too many attempts. Wait a few minutes and try again."
-                : response.status < 500 ? "Email or password is incorrect." : "Sign-in is temporarily unavailable.",
-        );
+        const failure = await response.json().catch(() => null) as { message?: unknown } | null;
+        const message = failure?.message;
+        if (response.status === 400) setError("Enter a valid email address and a password of up to 128 characters.");
+        else if (response.status === 401) setError("Email or password is incorrect.");
+        else if (response.status === 429) setError("Too many attempts. Wait a few minutes and try again.");
+        else if (response.status === 403 && message === "Email verification required") setError("Verify your email before signing in. Use the verification email or request a new one.");
+        else if (response.status === 403 && message === "Administrator MFA enrollment is required") setError("Ask an authorized server operator to enable authenticator setup for your account.");
+        else if (response.status === 403) setError("Sign-in was blocked. Check that you are using the configured website address.");
+        else setError("Sign-in is temporarily unavailable. Try again shortly.");
         return;
       }
-      const body = (await response.json()) as { user?: { role?: string }; mfaRequired?: boolean; purpose?: string; challengeToken?: string };
+      const body = (await response.json()) as { user?: { role?: string }; mfaRequired?: boolean; purpose?: string; challengeToken?: string; expiresAt?: string };
       if (body.mfaRequired && body.challengeToken) {
         const route = body.purpose === "ENROLLMENT" ? "/admin/mfa/enroll" : "/admin/mfa/verify";
         sessionStorage.setItem("dep-mfa-challenge", body.challengeToken);
+        if (body.expiresAt) sessionStorage.setItem("dep-mfa-expiry", body.expiresAt);
+        else sessionStorage.removeItem("dep-mfa-expiry");
         router.replace(route);
       } else {
         window.dispatchEvent(new Event("dep-auth-change"));
+        if (administrator && body.user?.role === "CUSTOMER") {
+          router.replace("/dashboard");
+          return;
+        }
         router.replace(body.user?.role === "ADMIN" || body.user?.role === "SUPER_ADMIN" ? "/admin" : next);
       }
     } catch {
@@ -61,6 +68,7 @@ export default function LoginForm({ apiUrl, administrator = false }: { apiUrl: s
       {resetComplete && <p className="mt-4 text-sm text-blue-800" role="status">Password reset. Sign in with your new password.</p>}
       {search.get("registered") === "1" && <p className="mt-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-950" role="status">You can now sign in with your email and password. If you already have an account, use your existing password.</p>}
       {search.get("changed") === "1" && <p className="mt-4 text-sm text-blue-800" role="status">Password changed. Sign in with your new password.</p>}
+      {administrator && search.get("reason") === "mfa" && <p className="auth-error mt-4" role="status">Sign in again and complete authenticator verification to open the console.</p>}
       <form className="mt-7 space-y-5" onSubmit={submit}>
         <label className="auth-label">
           Email address

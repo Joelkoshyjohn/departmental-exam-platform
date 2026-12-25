@@ -102,8 +102,8 @@ test("unknown user and wrong password receive the same generic 401", async () =>
   });
 });
 
-test("login rejects malformed email and out-of-policy passwords", async () => {
-  const dto = plainToInstance(LoginDto, { email: "not-an-email", password: "short" });
+test("login rejects malformed email and empty passwords", async () => {
+  const dto = plainToInstance(LoginDto, { email: "not-an-email", password: "" });
   const errors = await validate(dto, {
     whitelist: true,
     forbidNonWhitelisted: true,
@@ -112,6 +112,12 @@ test("login rejects malformed email and out-of-policy passwords", async () => {
     new Set(errors.map((error) => error.property)),
     new Set(["email", "password"]),
   );
+});
+
+test("login accepts an existing password below the current registration minimum", async () => {
+  const dto = plainToInstance(LoginDto, { email: " Existing@Example.com ", password: "short" });
+  assert.deepEqual(await validate(dto), []);
+  assert.equal(dto.email, "existing@example.com");
 });
 
 test("unverified customers can sign in but unverified staff cannot", async () => {

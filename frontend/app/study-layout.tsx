@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { Suspense, useSyncExternalStore, useState, type ReactNode } from "react";
 
 const links = [
   ["Dashboard", "/dashboard"], ["My examinations", "/dashboard#my-examinations"],
@@ -23,12 +23,31 @@ export default function StudyLayout({ children }: { children: ReactNode }) {
   return (
     <div className="workspace-frame">
       <aside className="workspace-sidebar">
+        <Link className="study-sidebar-home" href="/dashboard">Study workspace</Link>
         <button aria-controls="study-navigation" aria-expanded={expanded} className="workspace-menu-toggle" onClick={() => setExpanded(value => !value)} type="button">Study menu <span aria-hidden="true">☰</span></button>
-        <nav aria-label="Study navigation" className={expanded ? "workspace-links is-open" : "workspace-links"} id="study-navigation">
-          {links.map(([label, href]) => <Link aria-current={pathname === href ? "page" : undefined} href={href} key={href} onClick={() => setExpanded(false)}>{label}</Link>)}
-        </nav>
+        <Suspense fallback={<nav aria-label="Study navigation" id="study-navigation" />}>
+          <StudyNavigation expanded={expanded} close={() => setExpanded(false)} pathname={pathname} />
+        </Suspense>
       </aside>
       <div className="workspace-body">{children}</div>
     </div>
   );
+}
+
+function subscribeHash(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
+function StudyNavigation({ expanded, close, pathname }: { expanded: boolean; close: () => void; pathname: string }) {
+  const hash = useSyncExternalStore(subscribeHash, () => location.hash, () => "");
+  const active = pathname === "/dashboard" && hash === "#my-examinations"
+    ? pathname + hash
+    : pathname.startsWith("/results/") ? "/results" : pathname;
+  return <nav aria-label="Study navigation" className={expanded ? "workspace-links is-open" : "workspace-links"} id="study-navigation"
+    onKeyDown={event => { if (event.key === "Escape" && expanded) close(); }}>
+    {links.map(([label, href]) => href === "/dashboard#my-examinations" && pathname === "/dashboard"
+      ? <a aria-current={active === href ? "page" : undefined} href="#my-examinations" key={href} onClick={close}>{label}</a>
+      : <Link aria-current={active === href ? "page" : undefined} href={href} key={href} onClick={close}>{label}</Link>)}
+  </nav>;
 }

@@ -18,8 +18,18 @@ export default function MfaForm({ apiUrl, mode }: { apiUrl: string; mode: "enrol
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setChallengeToken(sessionStorage.getItem("dep-mfa-challenge") ?? ""), 0);
-    return () => window.clearTimeout(timer);
+    const expiry = Date.parse(sessionStorage.getItem("dep-mfa-expiry") ?? "");
+    const read = window.setTimeout(() => {
+      setChallengeToken(Number.isFinite(expiry) && expiry <= Date.now() ? "" : sessionStorage.getItem("dep-mfa-challenge") ?? "");
+    }, 0);
+    const expire = expiry > Date.now() ? window.setTimeout(() => {
+      sessionStorage.removeItem("dep-mfa-challenge");
+      sessionStorage.removeItem("dep-mfa-expiry");
+      setSecret("");
+      setQr("");
+      setChallengeToken("");
+    }, expiry - Date.now()) : undefined;
+    return () => { window.clearTimeout(read); window.clearTimeout(expire); };
   }, []);
 
   async function startEnrollment() {
@@ -50,6 +60,7 @@ export default function MfaForm({ apiUrl, mode }: { apiUrl: string; mode: "enrol
       const result = await response.json().catch(() => ({})) as { recoveryCodes?: string[]; message?: string };
       if (!response.ok) throw new Error(result.message ?? "Verification failed. Try again or sign in again.");
       sessionStorage.removeItem("dep-mfa-challenge");
+      sessionStorage.removeItem("dep-mfa-expiry");
       setSecret("");
       setQr("");
       window.dispatchEvent(new Event("dep-auth-change"));

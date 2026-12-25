@@ -2,9 +2,9 @@
 
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
-export function AuthCard({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function AuthCard({ title, description, children, administrator = false }: { title: string; description?: string; children: ReactNode; administrator?: boolean }) {
   return (
-    <main className="auth-stage">
+    <main className={administrator ? "auth-stage auth-stage--administrator" : "auth-stage"}>
       <section className="auth-card">
         <h1>{title}</h1>
         {description && <p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>}

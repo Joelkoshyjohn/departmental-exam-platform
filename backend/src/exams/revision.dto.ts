@@ -10,6 +10,11 @@ export class StartRevisionDto {
   @IsIn(["EN", "ML"]) @IsOptional() language?: "EN" | "ML";
 }
 
+export class StartSavedRevisionDto extends StartRevisionDto {
+  @IsUUID() @IsOptional() subjectId?: string;
+  @IsUUID() @IsOptional() questionId?: string;
+}
+
 export class BookmarkSearchDto {
   @IsString() @MaxLength(200) @IsOptional() search?: string;
   @IsUUID() @IsOptional() examId?: string;

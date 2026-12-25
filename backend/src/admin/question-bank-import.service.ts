@@ -29,7 +29,24 @@ export class QuestionBankImportService {
 
   async preview(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf?: Express.Multer.File) {
     const input = await this.inspectInputs(manifestFile, questionPdf, answerPdf);
-    return { valid: input.errors.length === 0, schemaVersion: input.schemaVersion, questionCount: input.manifest.questions.length, paper: input.manifest.paper, errors: input.errors, duplicateQuestionNumbers: await this.findDuplicateNumbers(input.manifest), similarQuestionSuggestions: await this.similarSuggestions(input.manifest) };
+    return {
+      valid: input.errors.length === 0,
+      schemaVersion: input.schemaVersion,
+      questionCount: input.manifest.questions.length,
+      exam: input.manifest.exam,
+      paper: input.manifest.paper,
+      answerKeyUsesQuestionPaper: input.manifest.sourceDocuments.answerKeyUsesQuestionPaper,
+      questions: input.errors.length === 0 ? input.manifest.questions.slice(0, 20).map(question => ({
+        number: question.originalQuestionNumber,
+        state: question.state,
+        text: question.questionText,
+        options: [...question.options].sort((a, b) => a.originalOrder - b.originalOrder),
+        answer: question.correctAnswer,
+      })) : [],
+      errors: input.errors,
+      duplicateQuestionNumbers: await this.findDuplicateNumbers(input.manifest),
+      similarQuestionSuggestions: await this.similarSuggestions(input.manifest),
+    };
   }
 
   async create(manifestFile: Express.Multer.File, questionPdf: Express.Multer.File, answerPdf: Express.Multer.File | undefined, idempotencyKey: string, actor: AuthenticatedUser) {

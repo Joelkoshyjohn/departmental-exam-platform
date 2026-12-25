@@ -16,7 +16,7 @@ export default function PublicExamCategories() {
   if (state === "error") return <p role="status" className="premium-data-message">The examination catalog is temporarily unavailable. Please try again shortly.</p>;
   if (!categories.length) return <p className="premium-data-message">There are no active examinations in the catalog right now.</p>;
 
-  return <div className="premium-category-grid">{categories.map(category => <Link className="premium-category-card" href="/examinations" key={category.id}>
+  return <div className="premium-category-grid">{categories.map(category => <Link className="premium-category-card" href={`/examinations/workspaces/${encodeURIComponent(category.code)}`} key={category.id}>
     <span className="premium-category-card__icon"><CategoryIcon /></span><span className="min-w-0 flex-1"><span className="premium-category-card__title block">{category.name}</span><span className="premium-category-card__meta block">{category.exams.length ? `${category.exams.length} ${category.exams.length === 1 ? "examination" : "examinations"}` : "No examinations configured yet"}</span></span><span aria-hidden="true" className="premium-category-card__arrow">→</span>
   </Link>)}</div>;
 }

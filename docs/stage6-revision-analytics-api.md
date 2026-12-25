@@ -40,3 +40,4 @@ Only completed or expired answers contribute to scored analytics. Full-paper cou
 4. Submit a wrong answer in a practice attempt, then inspect `GET /revision/mistakes`; answer it correctly in a mistake practice attempt and confirm its status changes to `RESOLVED`.
 
 Repeated-question practice is pending a verified duplicate-question relationship in the content model. The API does not infer duplicates from matching text, and current analytics do not claim repeated-question counts.
+The revision workspace accepts `examId` and `subjectId` filters for both saved-question lists. Bookmark and mistake practice requests may include `subjectId` to narrow the session or `questionId` to open one owned, currently accessible item. A resolved mistake stays in history and cannot start another mistake-revision attempt unless it becomes unresolved after a new incorrect response.

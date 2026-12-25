@@ -22,6 +22,11 @@ const publishedQuestionWhere = {
   sourceDisposition: QuestionSourceDisposition.ACTIVE,
   versions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null }, accessTier: QuestionAccessTier.FREE_SAMPLE } },
 };
+const attemptDetails = {
+  exam: { select: { name: true } },
+  paper: { select: { paperCode: true, paperYear: true, session: true } },
+} satisfies Prisma.ExamAttemptInclude;
+const attemptTransaction = { maxWait: 5_000, timeout: 30_000 };
 
 @Injectable()
 export class ExamService {
@@ -42,13 +47,14 @@ export class ExamService {
     });
     const questionCounts = new Map<string, number>();
     for (const version of publishedVersions) questionCounts.set(version.question.paperId, (questionCounts.get(version.question.paperId) ?? 0) + 1);
-    const result = new Map<string, { id: string; code: string; name: string; exams: unknown[] }>();
+    const result = new Map<string, { id: string; code: string; name: string; categories: { code: string; name: string }[]; exams: unknown[] }>();
     for (const category of categories) {
       const code = category.code.toUpperCase();
       const key = code.startsWith("KSR") ? "KSR" : code;
-      const workspace = result.get(key) ?? { id: key, code: key, name: key === "KSR" ? "KSR" : category.name, exams: [] };
+      const workspace = result.get(key) ?? { id: key, code: key, name: key === "KSR" ? "KSR" : category.name, categories: [], exams: [] };
+      workspace.categories.push({ code, name: category.name });
       workspace.exams.push(...category.exams.map((exam) => ({
-        id: exam.id, code: exam.code, name: exam.name,
+        id: exam.id, code: exam.code, name: exam.name, categoryCode: code,
         subjects: exam.subjects.map((subject) => ({ id: subject.id, code: subject.code, name: subject.name,
           topics: subject.topics.map((topic) => ({ id: topic.id, code: topic.code, name: topic.name })),
           papers: papers.filter(paper => paper.subjectId === subject.id && questionCounts.has(paper.id)).map((paper) => ({ id: paper.id, year: paper.paperYear, session: paper.session, paperCode: paper.paperCode, questionCount: questionCounts.get(paper.id) ?? 0 })),
@@ -147,9 +153,35 @@ export class ExamService {
     const withCounts = await Promise.all(papers.map(async paper => {
       const versions = await this.prisma.questionVersion.findMany({ where: { ...publishedWhere, question: { ...publishedWhere.question, paperId: paper.id } }, select: { accessTier: true } });
       const questionCount = versions.filter(version => version.accessTier === QuestionAccessTier.FREE_SAMPLE || (hasPremium && version.accessTier === QuestionAccessTier.PREMIUM)).length;
-      return { ...paper, questionCount, canPracticeFullPaper: questionCount === versions.length };
+      return {
+        id: paper.id, subjectId: paper.subjectId, subject: paper.subject,
+        paperYear: paper.paperYear, session: paper.session, paperCode: paper.paperCode,
+        bookletCode: paper.bookletCode, examDate: paper.examDate,
+        questionCount, canPracticeFullPaper: questionCount === versions.length,
+      };
     }));
-    return withCounts.filter(paper => paper.questionCount > 0);
+    const accessible = withCounts.filter(paper => paper.questionCount > 0);
+    if (!accessible.length) return [];
+    const attempts = await this.prisma.examAttempt.findMany({
+      where: {
+        customerId, examId, paperId: { in: accessible.map(paper => paper.id) },
+        ...(hasPremium ? {} : { questions: { none: { questionVersion: { accessTier: QuestionAccessTier.PREMIUM } } } }),
+      },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      distinct: ["paperId", "status"],
+      select: { id: true, paperId: true, status: true, deadlineAt: true, completedAt: true, updatedAt: true },
+    });
+    const duration = this.mockDurationMinutes();
+    const now = new Date();
+    return accessible.map(paper => {
+      const own = attempts.filter(attempt => attempt.paperId === paper.id);
+      return {
+        ...paper,
+        mockDurationMinutes: duration,
+        resumableAttemptId: own.find(attempt => attempt.status === ExamAttemptStatus.IN_PROGRESS && (!attempt.deadlineAt || attempt.deadlineAt > now))?.id ?? null,
+        latestResultId: own.find(attempt => attempt.completedAt)?.id ?? null,
+      };
+    });
   }
 
   async start(customerId: string, examId: string, mode: ExamAttemptMode, input: StartAttemptDto, revision: { source?: RevisionSessionSource; topicId?: string; versionIds?: string[] } = {}) {
@@ -182,12 +214,17 @@ export class ExamService {
     const scoringSnapshot = selected.map(v => ({ questionVersionId: v.id, questionId: v.question.id, paperId: v.question.paper.id, correctMarks: v.question.paper.scoringPolicy?.correctMarks.toFixed(3) ?? "0.000", incorrectMarks: v.question.paper.scoringPolicy?.incorrectMarks.toFixed(3) ?? "0.000", unansweredMarks: v.question.paper.scoringPolicy?.unansweredMarks.toFixed(3) ?? "0.000", accessTier: v.accessTier }));
     if (selected.some(v => !v.question.paper.scoringPolicy)) throw new BadRequestException("Every selected paper requires a scoring policy");
     const startedAt = new Date();
-    const duration = Number(process.env.MOCK_EXAM_DURATION_MINUTES ?? 120);
-    if (!Number.isInteger(duration) || duration < 1 || duration > 360) throw new BadRequestException("Mock exam duration configuration is invalid");
-    const deadlineAt = mode === ExamAttemptMode.MOCK ? new Date(startedAt.getTime() + duration * 60_000) : null;
+    const duration = this.mockDurationMinutes();
+    if (mode === ExamAttemptMode.MOCK && duration === null) throw new BadRequestException("Mock exam duration configuration is invalid");
+    const deadlineAt = mode === ExamAttemptMode.MOCK && duration !== null ? new Date(startedAt.getTime() + duration * 60_000) : null;
     const fullPaper = !!input.paperId && selected.length === eligible.length;
     const created = await this.prisma.examAttempt.create({ data: { customerId, examId, paperId: input.paperId ?? null, mode, revisionSource: revision.source ?? (input.paperId ? RevisionSessionSource.PAPER : RevisionSessionSource.RANDOM), revisionTopicId: revision.topicId ?? null, isFullPaper: fullPaper, language: input.language ?? ContentLanguage.EN, startedAt, deadlineAt, scoringSnapshot, questions: { create: selected.map((v, index) => ({ questionVersionId: v.id, position: index + 1, optionOrder: (input.bookletCode ? v.bookletMappings[0].optionOrder : v.options.map(o => o.optionKey)) as Prisma.InputJsonValue })) } }, include: { questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: { orderBy: { originalOrder: "asc" } } } } } } } });
     return this.serializeAttempt(created, false);
+  }
+
+  private mockDurationMinutes() {
+    const duration = Number(process.env.MOCK_EXAM_DURATION_MINUTES ?? 120);
+    return Number.isInteger(duration) && duration >= 1 && duration <= 360 ? duration : null;
   }
 
   async getAttempt(customerId: string, attemptId: string) {
@@ -209,11 +246,20 @@ export class ExamService {
     try {
       const savedState = await this.prisma.$transaction(async tx => {
         await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "ExamAttempt" WHERE "id" = ${attemptId}::uuid AND "customerId" = ${customerId}::uuid FOR UPDATE`);
-        const attempt = await tx.examAttempt.findFirst({ where: { id: attemptId, customerId }, include: { questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: { orderBy: { originalOrder: "asc" } } } } } } } });
+        const attempt = await tx.examAttempt.findFirst({
+          where: { id: attemptId, customerId },
+          include: { questions: {
+            where: { id: attemptQuestionId },
+            include: { questionVersion: { include: {
+              question: { select: { paperId: true } },
+              options: { orderBy: { originalOrder: "asc" } },
+            } } },
+          } },
+        });
         if (!attempt) throw new NotFoundException("Attempt not found");
         if (attempt.status !== ExamAttemptStatus.IN_PROGRESS) throw new BadRequestException("Attempt is already finalized");
         if (attempt.mode === ExamAttemptMode.MOCK && attempt.deadlineAt && attempt.deadlineAt <= new Date()) { deadlineExpired = true; throw new BadRequestException("Examination deadline has passed"); }
-        const row = attempt.questions.find(q => q.id === attemptQuestionId);
+        const [row] = attempt.questions;
         if (!row) throw new NotFoundException("Attempt question not found");
         if (attempt.mode === ExamAttemptMode.PRACTICE && row.revealedAt) {
           if (optionKey === row.selectedOptionKey) return { saved: row, mode: attempt.mode, language: attempt.language };
@@ -223,7 +269,7 @@ export class ExamService {
         await tx.attemptQuestion.update({ where: { id: row.id }, data: { selectedOptionKey: optionKey ?? null, answeredAt: optionKey ? new Date() : null, revealedAt: attempt.mode === ExamAttemptMode.PRACTICE && optionKey ? new Date() : null } });
         const saved = { ...row, selectedOptionKey: optionKey ?? null, answeredAt: optionKey ? new Date() : null, revealedAt: attempt.mode === ExamAttemptMode.PRACTICE && optionKey ? new Date() : null };
         return { saved, mode: attempt.mode, language: attempt.language };
-      });
+      }, attemptTransaction);
       const saved = savedState.saved;
       const feedback = savedState.mode === ExamAttemptMode.PRACTICE && optionKey ? { correctOptionKey: saved.questionVersion.correctOptionKey, isCorrect: saved.questionVersion.correctOptionKey === optionKey, explanation: choose(saved.questionVersion.explanation, saved.questionVersion.explanationMl, savedState.language) } : undefined;
       return { question: this.serializeQuestion(saved, savedState.mode === ExamAttemptMode.PRACTICE && !!optionKey, savedState.language), feedback };
@@ -277,14 +323,21 @@ export class ExamService {
     const visible = [];
     for (const attempt of all) if (await this.assertQuestionAccess(customerId, attempt.questions.map(q => ({ tier: q.questionVersion.accessTier, examId: q.questionVersion.question.paper.subject.examId })))) visible.push(attempt);
     const items = visible.slice((page - 1) * pageSize, page * pageSize).map(({ questions: _questions, ...attempt }) => attempt);
-    return { items, page, pageSize, total: visible.length };
+    const completedPapers = new Set(visible.flatMap(attempt => attempt.status === ExamAttemptStatus.COMPLETED && attempt.isFullPaper && attempt.paperId ? [attempt.paperId] : []));
+    const correct = visible.reduce((total, attempt) => total + (attempt.correctCount ?? 0), 0);
+    const incorrect = visible.reduce((total, attempt) => total + (attempt.incorrectCount ?? 0), 0);
+    return {
+      items, page, pageSize, total: visible.length,
+      summary: { completedPapers: completedPapers.size, accuracyPercent: correct + incorrect ? Number((100 * correct / (correct + incorrect)).toFixed(2)) : null },
+    };
   }
 
   private async finish(customerId: string, attemptId: string, expired: boolean) {
     await this.loadOwned(customerId, attemptId);
     try {
       return await this.prisma.$transaction(async tx => {
-        const attempt = await tx.examAttempt.findFirst({ where: { id: attemptId, customerId }, include: { questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: true } } } } } });
+        await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "ExamAttempt" WHERE "id" = ${attemptId}::uuid AND "customerId" = ${customerId}::uuid FOR UPDATE`);
+        const attempt = await tx.examAttempt.findFirst({ where: { id: attemptId, customerId }, include: { ...attemptDetails, questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: true } } } } } });
         if (!attempt) throw new NotFoundException("Attempt not found");
         if (attempt.status !== ExamAttemptStatus.IN_PROGRESS) return this.serializeAttempt(attempt, true);
         if (!expired && attempt.mode === ExamAttemptMode.MOCK && attempt.deadlineAt && attempt.deadlineAt <= new Date()) expired = true;
@@ -310,21 +363,30 @@ export class ExamService {
           const latest = await tx.examAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { questions: { orderBy: { position: "asc" }, include: { questionVersion: { include: { question: true, options: true } } } } } });
           return this.serializeAttempt(latest, true);
         }
-        for (const row of questionResults) await tx.attemptQuestion.update({ where: { id: row.id }, data: { isCorrect: row.isCorrect, awardedScore: row.awardedScore, revealedAt: now } });
-        for (const row of questionResults) {
-          if (row.questionVersion.question.sourceDisposition === QuestionSourceDisposition.DELETED || !row.selectedOptionKey) continue;
-          if (row.isCorrect) {
-            await tx.customerMistake.updateMany({ where: { customerId, questionId: row.questionVersion.questionId, status: MistakeStatus.UNRESOLVED }, data: { status: MistakeStatus.RESOLVED, resolvedAt: now } });
-          } else {
-            await tx.customerMistake.upsert({
-              where: { customerId_questionId: { customerId, questionId: row.questionVersion.questionId } },
-              create: { customerId, questionId: row.questionVersion.questionId, status: MistakeStatus.UNRESOLVED, lastIncorrectAttemptQuestionId: row.id, lastIncorrectAt: now, resolvedAt: null },
-              update: { status: MistakeStatus.UNRESOLVED, lastIncorrectAttemptQuestionId: row.id, lastIncorrectAt: now, resolvedAt: null },
-            });
-          }
+        const scoringGroups = new Map<string, { ids: string[]; isCorrect: boolean; awardedScore: string }>();
+        for (const { id, isCorrect, awardedScore } of questionResults) {
+          const key = `${isCorrect}:${awardedScore}`;
+          const group = scoringGroups.get(key) ?? { ids: [], isCorrect, awardedScore };
+          group.ids.push(id);
+          scoringGroups.set(key, group);
+        }
+        for (const { ids, isCorrect, awardedScore } of scoringGroups.values()) {
+          await tx.attemptQuestion.updateMany({ where: { attemptId, id: { in: ids } }, data: { isCorrect, awardedScore, revealedAt: now } });
+        }
+        const answered = questionResults.filter(row => row.selectedOptionKey && row.questionVersion.question.sourceDisposition !== QuestionSourceDisposition.DELETED);
+        const resolvedIds = answered.filter(row => row.isCorrect).map(row => row.questionVersion.questionId);
+        if (resolvedIds.length) {
+          await tx.customerMistake.updateMany({ where: { customerId, questionId: { in: resolvedIds }, status: MistakeStatus.UNRESOLVED }, data: { status: MistakeStatus.RESOLVED, resolvedAt: now } });
+        }
+        for (const row of answered.filter(row => !row.isCorrect)) {
+          await tx.customerMistake.upsert({
+            where: { customerId_questionId: { customerId, questionId: row.questionVersion.questionId } },
+            create: { customerId, questionId: row.questionVersion.questionId, status: MistakeStatus.UNRESOLVED, lastIncorrectAttemptQuestionId: row.id, lastIncorrectAt: now, resolvedAt: null },
+            update: { status: MistakeStatus.UNRESOLVED, lastIncorrectAttemptQuestionId: row.id, lastIncorrectAt: now, resolvedAt: null },
+          });
         }
         return this.serializeAttempt({ ...attempt, status, completedAt: now, totalScore: fixedMills(score), maximumScore: fixedMills(max), correctCount: correct, incorrectCount: incorrect, skippedCount: skipped, deletedCount: deleted, accuracyPercent: total ? fixedMills(Math.round(correct * 100_000 / total)) : "0.000", durationSeconds, questions: questionResults }, true);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, { ...attemptTransaction, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
         const latest = await this.loadOwned(customerId, attemptId);
@@ -338,6 +400,7 @@ export class ExamService {
     const attempt = await this.prisma.examAttempt.findFirst({
       where: { id: attemptId, customerId },
       include: {
+        ...attemptDetails,
         questions: {
           orderBy: { position: "asc" },
             include: { questionVersion: { include: { question: { include: { paper: { include: { subject: true } } } }, options: { orderBy: { originalOrder: "asc" } } } } },
@@ -359,7 +422,17 @@ export class ExamService {
 
   private serializeAttempt(attempt: any, finalReview: boolean) {
     const showAnswers = finalReview || (attempt.mode === ExamAttemptMode.PRACTICE && attempt.status === ExamAttemptStatus.IN_PROGRESS);
-    return { id: attempt.id, examId: attempt.examId, paperId: attempt.paperId, mode: attempt.mode, status: attempt.status, language: attempt.language, startedAt: attempt.startedAt, deadlineAt: attempt.deadlineAt, completedAt: attempt.completedAt, result: attempt.status === ExamAttemptStatus.IN_PROGRESS ? null : { totalScore: attempt.totalScore, maximumScore: attempt.maximumScore, correctCount: attempt.correctCount, incorrectCount: attempt.incorrectCount, skippedCount: attempt.skippedCount, deletedCount: attempt.deletedCount, accuracyPercent: attempt.accuracyPercent, durationSeconds: attempt.durationSeconds }, questions: attempt.questions.map((q: any) => this.serializeQuestion(q, showAnswers && (finalReview || !!q.answeredAt), attempt.language)) };
+    const snapshot = Array.isArray(attempt.scoringSnapshot) ? attempt.scoringSnapshot as { correctMarks: string; incorrectMarks: string; unansweredMarks: string }[] : [];
+    const scoringRules = new Map(snapshot.map(({ correctMarks, incorrectMarks, unansweredMarks }) => [
+      `${correctMarks}|${incorrectMarks}|${unansweredMarks}`, { correctMarks, incorrectMarks, unansweredMarks },
+    ]));
+    return {
+      id: attempt.id, examId: attempt.examId, paperId: attempt.paperId, examName: attempt.exam?.name ?? null,
+      paper: attempt.paper ?? null, scoringRules: [...scoringRules.values()], serverTime: new Date(),
+      mode: attempt.mode, status: attempt.status, language: attempt.language, startedAt: attempt.startedAt, deadlineAt: attempt.deadlineAt,
+      completedAt: attempt.completedAt, result: attempt.status === ExamAttemptStatus.IN_PROGRESS ? null : { totalScore: attempt.totalScore, maximumScore: attempt.maximumScore, correctCount: attempt.correctCount, incorrectCount: attempt.incorrectCount, skippedCount: attempt.skippedCount, deletedCount: attempt.deletedCount, accuracyPercent: attempt.accuracyPercent, durationSeconds: attempt.durationSeconds },
+      questions: attempt.questions.map((q: any) => this.serializeQuestion(q, showAnswers && (finalReview || !!q.answeredAt), attempt.language)),
+    };
   }
 
   private serializeQuestion(q: any, showAnswer: boolean, lang: ContentLanguage) {

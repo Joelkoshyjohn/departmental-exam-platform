@@ -7,8 +7,8 @@ import { api, ApiError, formatDate } from "../../lib/api";
 import { useLanguage } from "../language-provider";
 
 type Attempt = { id: string; examId: string; mode: string; completedAt?: string; accuracyPercent?: string | number | null };
-type Page<T> = { items: T[]; total: number };
-type Plan = { id: string; package: { name: string }; accessDurationDays: number };
+type Page<T> = { items: T[]; total: number; summary?: { completedPapers: number; accuracyPercent: number | null } };
+type Plan = { id: string; package: { code: string; name: string }; accessDurationDays: number };
 type Exam = { id: string; name: string };
 type Billing = {
   subscriptions: { id: string; status: string; accessEndsAt: string | null; plan: { package: { name: string } } }[];
@@ -69,16 +69,19 @@ export default function DashboardClient() {
   const access = data.billing?.entitlements?.filter(item => item.status === "ACTIVE" && Date.parse(item.startsAt) <= now && Date.parse(item.endsAt) > now) ?? [];
   const examName = (id: string) => data.exams.find(exam => exam.id === id)?.name;
   const trialEndsAt = data.billing?.trial?.expiresAt;
-  const latestAccuracy = data.history.items.find(item => item.accuracyPercent != null)?.accuracyPercent;
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-7 sm:py-9">
-      <header className="workspace-hero">
+      <header className="workspace-hero customer-welcome">
         <h1>{language === "ml" ? "സ്വാഗതം" : "Welcome"}, {data.name}</h1>
         <p className="mt-2 text-blue-100">{data.open.length ? "Pick up where you left off." : "Choose an examination to get started."}</p>
         <Link className="premium-button premium-button--light mt-5" href={data.open[0] ? `/attempts/${data.open[0].id}` : "/examinations"}>{data.open.length ? "Resume studying" : "Browse examinations"}</Link>
       </header>
-      {data.history.total > 0 && <dl className="my-5 flex flex-wrap gap-x-8 gap-y-2 rounded-xl border border-blue-100 bg-white px-5 py-3 text-sm"><div><dt>Completed attempts</dt><dd className="font-bold">{data.history.total}</dd></div>{latestAccuracy != null && Number.isFinite(Number(latestAccuracy)) && <div><dt>Latest accuracy</dt><dd className="font-bold">{Number(latestAccuracy)}%</dd></div>}</dl>}
+      <dl className="catalog-metrics" aria-label="Your study progress">
+        <div className="study-panel"><dt className="text-sm text-slate-600">Finished attempts</dt><dd className="mt-1 text-2xl font-bold">{data.history.total}</dd></div>
+        <div className="study-panel"><dt className="text-sm text-slate-600">Completed papers</dt><dd className="mt-1 text-2xl font-bold">{data.history.summary?.completedPapers ?? "—"}</dd></div>
+        <div className="study-panel"><dt className="text-sm text-slate-600">Overall accuracy</dt><dd className="mt-1 text-2xl font-bold">{data.history.summary?.accuracyPercent != null ? `${data.history.summary.accuracyPercent}%` : "—"}</dd></div>
+      </dl>
       <div className="mt-6 grid gap-5 xl:grid-cols-[1.25fr_1fr]">
         <div className="space-y-5">
           <section className="study-panel">
@@ -106,10 +109,13 @@ export default function DashboardClient() {
           </section>
           <section className="study-panel">
             <h2>Examination packages</h2>
-            <ul className="mt-3 divide-y divide-blue-100">{data.plans.map(plan => <li className="flex flex-wrap justify-between gap-2 py-2 text-sm" key={plan.id}><span className="font-semibold">{plan.package.name}</span><span className="text-slate-600">{plan.accessDurationDays} days</span></li>)}</ul>
+            <ul className="mt-3 divide-y divide-blue-100">{data.plans.map(plan => <li className="py-1 text-sm" key={plan.id}><Link className="dashboard-package-link" href={`/examinations/packages/${encodeURIComponent(plan.package.code)}`}><span className="font-semibold">{plan.package.name}</span><span className="text-slate-600">{plan.accessDurationDays} days <span aria-hidden="true">→</span></span></Link></li>)}</ul>
             {data.planError ? <p className="mt-2 text-sm text-red-800" role="alert">Plans couldn’t be loaded. Open Subscriptions to retry.</p> : data.plans.length ? <Link className="mt-3 inline-block text-sm font-semibold text-blue-800 underline" href="/subscriptions">Compare plans</Link> : <p className="mt-2 text-sm text-slate-600">No plans are currently available.</p>}
           </section>
-          {data.notices.length > 0 && <section className="study-panel"><h2>Notifications</h2><ul className="mt-3 space-y-3 text-sm">{data.notices.map(notice => <li key={notice.id}><strong>{notice.title}</strong><p className="text-slate-600">{notice.message}</p></li>)}</ul></section>}
+          <section className="study-panel scroll-mt-24" id="notifications"><h2>Notifications</h2>
+            {data.notices.length ? <ul className="mt-3 space-y-3 text-sm">{data.notices.map(notice => <li key={notice.id}><strong>{notice.title}</strong><p className="text-slate-600">{notice.message}</p></li>)}</ul>
+              : <p className="mt-2 text-sm text-slate-600">{data.billingError ? "Billing notifications are temporarily unavailable." : "No recent billing notifications."}</p>}
+          </section>
         </div>
       </div>
     </main>

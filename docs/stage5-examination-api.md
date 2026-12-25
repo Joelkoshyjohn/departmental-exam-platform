@@ -1,6 +1,6 @@
 # Stage 5 customer examination engine API
 
-All endpoints require a verified customer session. State-changing requests require the configured `Origin` and session-bound `X-CSRF-Token`. Attempt/result lookups are scoped to the authenticated customer; another customer receives `404`. The catalog groups `KSR_HIGHER` and `KSR_LOWER` into workspace code `KSR` while retaining the original exam/category IDs. Other workspaces are derived from active category codes.
+Customer endpoints require a customer session. The public catalog is available without a session. State-changing requests require the configured `Origin` and session-bound `X-CSRF-Token`. Attempt/result lookups are scoped to the authenticated customer; another customer receives `404`. The catalog groups `KSR_HIGHER` and `KSR_LOWER` into workspace code `KSR` while retaining the original exam/category IDs. Other workspaces are derived from active category codes.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -39,3 +39,4 @@ Content-Type: application/json
 Save the response `id` as `attemptId`. Use a returned attempt-question `id` in the answer and mark routes. Omit `paperId` for random practice/mock; optionally supply a count. Repeat `GET /examination-attempts/{{attemptId}}` to resume. Submit with `POST /examination-attempts/{{attemptId}}/submit`, then retrieve `/examination-attempts/{{attemptId}}/result`.
 
 The additive migration is `20261223060000_customer_examination_engine_stage5`; apply it using `cd backend && npm run db:migrate:deploy`. No database reset is required.
+The public catalog returns the member categories of each group in `categories` and each examination's `categoryCode`. Use these codes for navigational grouping, and use the returned IDs for study API requests. The authenticated `GET /examinations/:examId/papers` response includes `mockDurationMinutes`, `resumableAttemptId`, and `latestResultId` for the signed-in customer. Private provenance and answer-key references stay in administrative APIs. Attempt and result payloads include scoring rules from the saved attempt snapshot. The mock countdown follows the server deadline and server time, and the server enforces expiration.

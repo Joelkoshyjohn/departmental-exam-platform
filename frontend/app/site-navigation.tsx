@@ -57,7 +57,19 @@ export default function SiteNavigation() {
         <Link className={linkClass} href="/subscriptions" onClick={closeMenu}>{label("Plans", "പ്ലാനുകൾ")}</Link>
         <Link className={linkClass} href="/about" onClick={closeMenu}>{label("About", "വിവരങ്ങൾ")}</Link>
         <button aria-label={label("മലയാളം", "English")} className={`${linkClass} premium-nav__language`} onClick={() => setLanguage(isMalayalam ? "en" : "ml")} type="button">{label("മലയാളം", "English")}</button>
-        {user ? <>{(admin || user.role === "CUSTOMER") && <Link className={actionClass} href={admin ? "/admin" : "/dashboard"} onClick={closeMenu}>{admin ? "Admin" : label("My dashboard", "എന്റെ ഡാഷ്ബോർഡ്")}</Link>}<button className={linkClass} onClick={() => void logout()} type="button">{label("Sign out", "പുറത്തുകടക്കുക")}</button></> : <><Link className={linkClass} href="/login" onClick={closeMenu}>{label("Sign in", "ലോഗിൻ")}</Link><Link className={actionClass} href="/register" onClick={closeMenu}>{label("Create account", "അക്കൗണ്ട് സൃഷ്ടിക്കുക")}</Link></>}
+        {user ? <>
+          {(admin || user.role === "CUSTOMER") && <Link className={actionClass} href={admin ? "/admin" : "/dashboard"} onClick={closeMenu}>{admin ? "Admin" : label("My dashboard", "എന്റെ ഡാഷ്ബോർഡ്")}</Link>}
+          <details className="profile-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+            <summary>{label("Account", "അക്കൗണ്ട്")}</summary>
+            <div className="profile-menu__panel">
+              {user.role === "CUSTOMER" && <>
+                <Link href="/dashboard#notifications" onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); closeMenu(); }}>{label("Notifications", "അറിയിപ്പുകൾ")}</Link>
+                <Link href="/account" onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); closeMenu(); }}>{label("Account settings", "അക്കൗണ്ട് ക്രമീകരണങ്ങൾ")}</Link>
+              </>}
+              <button onClick={() => void logout()} type="button">{label("Sign out", "പുറത്തുകടക്കുക")}</button>
+            </div>
+          </details>
+        </> : <><Link className={linkClass} href="/login" onClick={closeMenu}>{label("Sign in", "ലോഗിൻ")}</Link><Link className={actionClass} href="/register" onClick={closeMenu}>{label("Create account", "അക്കൗണ്ട് സൃഷ്ടിക്കുക")}</Link></>}
       </nav>
     </div>
     {logoutError && <p className="auth-error text-center" role="alert">{logoutError}</p>}

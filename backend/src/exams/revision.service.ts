@@ -3,7 +3,7 @@ import { ExamAttemptMode, ExamAttemptStatus, MistakeStatus, QuestionAccessTier, 
 import { PrismaService } from "../prisma/prisma.service";
 import { ExamService } from "./exam.service";
 import { SubscriptionEntitlementService } from "../subscriptions/entitlement.service";
-import { StartRevisionDto } from "./revision.dto";
+import { StartRevisionDto, StartSavedRevisionDto } from "./revision.dto";
 
 const currentAccessible = {
   lifecycle: QuestionLifecycle.PUBLISHED,
@@ -59,13 +59,16 @@ export class RevisionService {
     })), page, pageSize, total };
   }
 
-  async startBookmarks(customerId: string, examId: string, input: StartRevisionDto) {
-    const bookmarks = await this.prisma.customerBookmark.findMany({ where: { customerId, question: { paper: { subject: { examId } } } }, select: { questionId: true }, orderBy: { createdAt: "asc" }, take: 500 });
+  async startBookmarks(customerId: string, examId: string, input: StartSavedRevisionDto) {
+    const bookmarks = await this.prisma.customerBookmark.findMany({
+      where: { customerId, questionId: input.questionId, question: { paper: { subject: { examId, id: input.subjectId } } } },
+      select: { questionId: true }, orderBy: { createdAt: "asc" }, take: 500,
+    });
     return this.startForQuestions(customerId, examId, bookmarks.map(row => row.questionId), RevisionSessionSource.BOOKMARKS, input);
   }
 
-  async mistakes(customerId: string, examId?: string, page = 1, pageSize = 25) {
-    const where: Prisma.CustomerMistakeWhereInput = { customerId, ...(examId ? { question: { paper: { subject: { examId } } } } : {}) };
+  async mistakes(customerId: string, examId?: string, page = 1, pageSize = 25, subjectId?: string) {
+    const where: Prisma.CustomerMistakeWhereInput = { customerId, ...(examId || subjectId ? { question: { paper: { subject: { examId, id: subjectId } } } } : {}) };
     const [items, total] = await Promise.all([
       this.prisma.customerMistake.findMany({
         where, orderBy: [{ status: "asc" }, { lastIncorrectAt: "desc" }], skip: (page - 1) * pageSize, take: pageSize,
@@ -83,8 +86,11 @@ export class RevisionService {
     })), page, pageSize, total };
   }
 
-  async startMistakes(customerId: string, examId: string, input: StartRevisionDto) {
-    const rows = await this.prisma.customerMistake.findMany({ where: { customerId, status: MistakeStatus.UNRESOLVED, question: { paper: { subject: { examId } } } }, select: { questionId: true }, orderBy: { lastIncorrectAt: "asc" }, take: 500 });
+  async startMistakes(customerId: string, examId: string, input: StartSavedRevisionDto) {
+    const rows = await this.prisma.customerMistake.findMany({
+      where: { customerId, status: MistakeStatus.UNRESOLVED, questionId: input.questionId, question: { paper: { subject: { examId, id: input.subjectId } } } },
+      select: { questionId: true }, orderBy: { lastIncorrectAt: "asc" }, take: 500,
+    });
     return this.startForQuestions(customerId, examId, rows.map(row => row.questionId), RevisionSessionSource.MISTAKES, input);
   }
 

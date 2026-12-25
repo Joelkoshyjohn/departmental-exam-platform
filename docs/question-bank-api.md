@@ -1,6 +1,6 @@
 # Question Bank CMS API: Stage 1
 
-Administrative endpoints under `/admin/question-bank` require a verified ADMIN or SUPER_ADMIN account, a live session cookie with `mfaVerifiedAt`, and CSRF protection for writes. Customer report routes require a verified CUSTOMER session; the public preview returns only published free-sample question text and options without answer keys. EDITOR and REVIEWER permissions remain unchanged until the SRS permission matrix is settled.
+Administrative endpoints under `/admin/question-bank` require a verified ADMIN or SUPER_ADMIN account, a live session cookie with `mfaVerifiedAt`, and CSRF protection for writes. Customer report routes require a CUSTOMER session; the public preview returns only published free-sample question text and options without answer keys. EDITOR and REVIEWER permissions remain unchanged until the SRS permission matrix is settled.
 
 Use `Origin: http://localhost:3000` for writes. For a write with an authenticated session, send both cookies and `X-CSRF-Token` matching the readable `dep_csrf` cookie. Production uses the `__Host-dep_session` and `__Host-dep_csrf` cookie names.
 
@@ -228,3 +228,4 @@ The correction copies content, options, booklet mappings and source references i
 For Stage 5 customer catalog, practice/mock, attempt, scoring and Postman contracts, see the [Customer Examination Engine API guide](stage5-examination-api.md).
 
 For Stage 6 customer bookmarks, mistake review, topic/unattempted practice modes, analytics and Postman requests, see the [Revision Tools and Learning Analytics API guide](stage6-revision-analytics-api.md).
+The administrator website opens at `/admin/imports#upload-question-papers`. See the [upload and review guide](website-operations.md#import-review-and-publish-papers). The authenticated multipart preview returns normalized examination and paper metadata, the combined-document flag, validation errors, and up to 20 bilingual question summaries in manifest order. Each summary includes the original number, disposition, original option order and official answer. Preview requires the existing administrator session, MFA and CSRF controls, and persists no batch. The authenticated `GET /admin/question-bank/imports/:id/questions` response is a JSON array with `page` and `pageSize` query parameters.

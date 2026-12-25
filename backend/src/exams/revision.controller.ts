@@ -6,7 +6,7 @@ import { CsrfGuard } from "../auth/csrf.guard";
 import { Roles } from "../auth/roles.decorator";
 import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
-import { BookmarkSearchDto, CreateBookmarkDto, StartRevisionDto } from "./revision.dto";
+import { BookmarkSearchDto, CreateBookmarkDto, StartRevisionDto, StartSavedRevisionDto } from "./revision.dto";
 import { ExamService } from "./exam.service";
 import { RevisionService } from "./revision.service";
 
@@ -20,15 +20,16 @@ export class RevisionController {
   @Delete("revision/bookmarks/:id") removeBookmark(@Param("id", ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest) { return this.revision.removeBookmark(req.auth!.user.id, id); }
   @Get("revision/bookmarks") bookmarks(@Query() query: BookmarkSearchDto, @Req() req: AuthenticatedRequest) { return this.revision.bookmarks(req.auth!.user.id, query, query.page ?? 1, query.pageSize ?? 25); }
 
-  @Get("revision/mistakes") mistakes(@Req() req: AuthenticatedRequest, @Query("examId") examId?: string, @Query("page") page?: string, @Query("pageSize") pageSize?: string) {
+  @Get("revision/mistakes") mistakes(@Req() req: AuthenticatedRequest, @Query("examId") examId?: string, @Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("subjectId") subjectId?: string) {
     if (examId && !uuid(examId)) throw new BadRequestException("examId must be a UUID");
-    return this.revision.mistakes(req.auth!.user.id, examId, integer(page, 1, 100000), integer(pageSize, 25, 100));
+    if (subjectId && !uuid(subjectId)) throw new BadRequestException("subjectId must be a UUID");
+    return this.revision.mistakes(req.auth!.user.id, examId, integer(page, 1, 100000), integer(pageSize, 25, 100), subjectId);
   }
 
   @Post("examinations/:examId/bookmarks/practice") @UseGuards(ThrottlerGuard) @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  bookmarkPractice(@Param("examId", ParseUUIDPipe) examId: string, @Body() body: StartRevisionDto, @Req() req: AuthenticatedRequest) { return this.revision.startBookmarks(req.auth!.user.id, examId, body); }
+  bookmarkPractice(@Param("examId", ParseUUIDPipe) examId: string, @Body() body: StartSavedRevisionDto, @Req() req: AuthenticatedRequest) { return this.revision.startBookmarks(req.auth!.user.id, examId, body); }
   @Post("examinations/:examId/mistakes/practice") @UseGuards(ThrottlerGuard) @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  mistakePractice(@Param("examId", ParseUUIDPipe) examId: string, @Body() body: StartRevisionDto, @Req() req: AuthenticatedRequest) { return this.revision.startMistakes(req.auth!.user.id, examId, body); }
+  mistakePractice(@Param("examId", ParseUUIDPipe) examId: string, @Body() body: StartSavedRevisionDto, @Req() req: AuthenticatedRequest) { return this.revision.startMistakes(req.auth!.user.id, examId, body); }
   @Post("examinations/:examId/topics/:topicId/practice") @UseGuards(ThrottlerGuard) @Throttle({ default: { limit: 10, ttl: 60_000 } })
   topicPractice(@Param("examId", ParseUUIDPipe) examId: string, @Param("topicId", ParseUUIDPipe) topicId: string, @Body() body: StartRevisionDto, @Req() req: AuthenticatedRequest) { return this.revision.startTopic(req.auth!.user.id, examId, topicId, body); }
   @Post("examinations/:examId/unattempted/practice") @UseGuards(ThrottlerGuard) @Throttle({ default: { limit: 10, ttl: 60_000 } })

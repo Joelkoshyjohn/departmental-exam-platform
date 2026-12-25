@@ -8,7 +8,7 @@ import { useLanguage } from "../language-provider";
 
 type Exam = { id: string; code: string; name: string; subjects: Array<{ id: string; name: string; topics: Array<{ id: string; name: string }>; papers: Array<{ id: string; year: number; questionCount: number }> }> };
 type Workspace = { id: string; code: string; name: string; exams: Exam[] };
-type Package = { id: string; package: { name: string }; categories: { name: string }[]; exams: { name: string }[] };
+type Package = { id: string; package: { code: string; name: string }; categories: { name: string }[]; exams: { name: string }[] };
 
 export default function ExamCatalogClient() {
   const view = useSearchParams().get("view");
@@ -31,7 +31,9 @@ export default function ExamCatalogClient() {
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold" id="package-title">Examination packages</h2><Link className="font-semibold text-blue-800 underline" href="/subscriptions">Compare plans</Link></div>
       {packageError && <p className="auth-error mt-3" role="alert">Package information could not be loaded.</p>}
       {packages?.length === 0 && <p className="mt-3 text-sm text-slate-600">No packages are currently available.</p>}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{packages?.map(plan => <article className="study-panel" key={plan.id}><h3 className="font-bold">{plan.package.name}</h3><p className="mt-2 text-sm text-slate-600">{[...new Set([...plan.exams, ...plan.categories].map(item => item.name))].join(", ") || "Details on the plans page"}</p></article>)}</div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{packages?.map(plan => <article className="study-panel" key={plan.id}><h3 className="font-bold">{plan.package.name}</h3><p className="mt-2 text-sm text-slate-600">{[...new Set([...plan.exams, ...plan.categories].map(item => item.name))].join(", ") || "No examinations assigned to this package yet."}</p><Link className="mt-4 inline-block font-semibold text-blue-800 underline" href={`/examinations/packages/${encodeURIComponent(plan.package.code)}`}>Open {plan.package.name} package</Link></article>)}</div>
+      <h2 className="mb-3 mt-7 text-xl font-bold">Study categories</h2>
+      <div className="flex flex-wrap gap-2">{items.map(workspace => <Link className="premium-button premium-button--soft" href={`/examinations/workspaces/${encodeURIComponent(workspace.code)}`} key={workspace.id}>{workspace.name}</Link>)}</div>
     </section>
   </main>;
 }

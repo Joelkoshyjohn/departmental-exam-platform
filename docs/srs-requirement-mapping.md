@@ -134,6 +134,16 @@ No Stage 8B Prisma migration was required. The home-server database remained at 
 | --- | --- | --- |
 | Customer identity and recovery | Eight-character minimum, optional customer verification for sign-in/study, breach screening, authenticated password change, verified recovery. Unit, database and browser coverage are reported separately. | Public SMTP operation depends on the approved provider. |
 | FR-25, FR-27 and FR-29 through FR-33 | Study and admin workspaces use existing protected catalog, import, version, review, publishing, reporting and revision APIs. The browser workflow runs with synthetic data in a disposable schema. | Approval to configure actual examinations, subjects and source content. |
+
+## Website workspace and Import Centre refresh
+
+| SRS reference | Implementation | Verification | Pending decision or limit |
+| --- | --- | --- | --- |
+| FR-25 customer error reporting | Accessible published questions can be reported during a practice attempt. The protected report queue supports resolution. | PostgreSQL ownership and duplicate checks. Chromium journey submits and resolves a report using an independent administrator. | Existing reason codes and administrative permissions apply. |
+| FR-27 and Section 08 paper and import contract | Upload selections are checked against the server-normalized manifest. Both JSON versions remain supported. Scan and preview precede saving, and subsequent review uses draft IDs. | Contract tests, PDF/security integration tests and Chromium import with two PDFs and the real local scanner. | Exam and subject records must exist. The server previews the first 20 questions before draft save. |
+| FR-29 through FR-33 source, review and versions | Import history, independent approval, permission evidence, version immutability, and customer content visibility use the existing protected workflow. | PostgreSQL lifecycle and immutable-history coverage. Chromium follows draft through publication and checks premium denial. | The approved real catalog, reproduction permissions and publisher policy remain owner decisions. |
+| Examination and revision request scope | Dedicated package and KSR views, contextual paper filters, resume links, mock timing, saved marking rules, and bookmark and mistake filters use customer-owned data. | PostgreSQL paper and attempt access checks plus browser study and revision journeys. | Group stats require configured study content. The persistent catalog currently has five plans and eleven active categories without exams, papers or questions. |
+| Subscription request scope | Five live plan cards use versioned integer-paise prices. Trial and checkout continue to require existing verified eligibility. | Chromium uses live plan responses and checks the disabled checkout. PostgreSQL covers entitlement rules. | Credentialed Razorpay Test Mode verification and provider configuration remain pending. |
 | Plans and entitlements | Five configured plans shown separately from unpublished catalog content. Trial email/mobile checks, purchase restrictions and premium access are enforced by the existing API. | Authorized Razorpay TEST transactions and applicable live provider checks. |
 
 See the [Stage 8C operations and API guide](stage8c-operations.md).

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import PublicPlans from "./public-plans";
 import PublicExamCategories from "./public-exam-categories";
 
@@ -16,10 +17,10 @@ export default function Home() {
           <p className="premium-eyebrow"><span aria-hidden="true" className="premium-eyebrow__dot" /> Independent exam preparation</p>
           <h1 className="premium-hero__title">Make every study session <em>count.</em></h1>
           <p className="premium-hero__copy">Prepare with focused practice, timed mock examinations and clear progress tracking. Original practice questions are based on previous-year examination patterns.</p>
-          <div className="premium-hero__actions"><Link className="premium-button premium-button--light" href="/register">Create your account <ArrowIcon /></Link><Link className="premium-button premium-button--outline" href="/subscriptions#plans">Check free trial options</Link></div>
+          <div className="premium-hero__actions"><Link className="premium-button premium-button--light" href="/register">Create your account <ArrowIcon /></Link><Link className="premium-button premium-button--outline" href="/examinations">Explore examinations</Link></div>
           <div className="premium-hero__trust"><span><CheckIcon /> Private progress</span><span><CheckIcon /> No automatic trial charge</span><span><CheckIcon /> English and Malayalam</span></div>
         </div>
-        <StudyIllustration />
+        <figure className="premium-study-photo"><Image alt="" fetchPriority="high" fill loading="eager" sizes="(max-width: 850px) 92vw, 46vw" src="/study-desk.webp" /></figure>
       </div>
     </section>
 
@@ -36,24 +37,10 @@ export default function Home() {
     <section className="premium-section" aria-labelledby="plans-heading"><div className="premium-section__heading"><p className="premium-section__eyebrow">Current access options</p><h2 id="plans-heading" className="premium-section__title">Choose a plan that fits your preparation</h2><p className="premium-section__copy">Prices, access duration and available payment methods are loaded from the configured plans.</p></div><PublicPlans variant="landing" /><div className="mt-7 text-center"><Link className="premium-button premium-button--blue" href="/subscriptions">Compare all plans <ArrowIcon /></Link></div></section>
 
     <section className="premium-section premium-section--soft" aria-labelledby="faq-heading"><div className="premium-section__inner"><div className="premium-section__heading"><p className="premium-section__eyebrow">Good to know</p><h2 id="faq-heading" className="premium-section__title">A few questions before you begin</h2></div>
-      <div className="premium-faq-grid"><details className="premium-faq"><summary>Can I try the platform before paying?</summary><p>An eligible customer can activate the available free trial without entering payment details. It does not convert to paid access automatically. Trial duration and availability are shown with each configured plan.</p></details><details className="premium-faq"><summary>Are all past examination papers reproduced here?</summary><p>Original practice content is distinguished from reproduced papers. Reproduced material is published only where its source and reproduction permission are recorded.</p></details><details className="premium-faq"><summary>Can I study in Malayalam?</summary><p>You can choose English or Malayalam for questions where that language content is available.</p></details><details className="premium-faq"><summary>How are mock examination results calculated?</summary><p>After you submit, you?ll receive a score based on the paper?s marking rules.</p></details></div>
+      <div className="premium-faq-grid"><details className="premium-faq"><summary>Can I try the platform before paying?</summary><p>An eligible customer can activate the available free trial without entering payment details. It does not convert to paid access automatically. Trial duration and availability are shown with each configured plan.</p></details><details className="premium-faq"><summary>Are all past examination papers reproduced here?</summary><p>Original practice content is distinguished from reproduced papers. Reproduced material is published only where its source and reproduction permission are recorded.</p></details><details className="premium-faq"><summary>Can I study in Malayalam?</summary><p>You can choose English or Malayalam for questions where that language content is available.</p></details><details className="premium-faq"><summary>How are mock examination results calculated?</summary><p>After you submit, you receive a score based on the paper?s marking rules.</p></details></div>
       <div className="premium-final-cta mt-8"><div><h2>Start with a focused study plan.</h2><p>Create an account to explore the examination catalog and check trial eligibility.</p></div><Link className="premium-button premium-button--blue" href="/register">Get started <ArrowIcon /></Link></div>
     </div></section>
   </main>;
-}
-
-function StudyIllustration() {
-  return <div className="premium-illustration" aria-hidden="true"><div className="premium-illustration__halo" /><svg className="premium-illustration__book" viewBox="0 0 520 390" fill="none">
-    <ellipse cx="264" cy="330" rx="184" ry="27" fill="#061632" fillOpacity=".33" />
-    <path d="M85 112c57-22 111-10 174 25v162c-63-35-117-47-174-25V112Z" fill="#f9fbff" />
-    <path d="M435 112c-57-22-111-10-176 25v162c65-35 119-47 176-25V112Z" fill="#e7effd" />
-    <path d="M259 137v162M106 138c47-11 92-3 132 18M106 166c47-11 92-3 132 18M106 194c47-11 92-3 132 18M414 138c-46-11-91-3-132 18M414 166c-46-11-91-3-132 18M414 194c-46-11-91-3-132 18" stroke="#a8bde0" strokeWidth="5" strokeLinecap="round" />
-    <path d="M84 111c-6 1-12 7-12 14v151c0 8 7 13 14 10 56-22 111-10 173 25V137c-63-35-117-47-175-26Z" stroke="#fff" strokeWidth="5" />
-    <path d="M436 111c6 1 12 7 12 14v151c0 8-7 13-14 10-56-22-111-10-175 25V137c65-35 119-47 177-26Z" stroke="#fff" strokeWidth="5" />
-    <path d="M151 84c18-35 53-50 89-34-5 31-30 54-72 57M370 78c-16-28-42-39-69-29 5 25 25 42 59 46" stroke="#8fbbff" strokeWidth="8" strokeLinecap="round" />
-    <path d="M160 107c16-27 39-42 66-48M357 104c-12-22-30-35-52-42" stroke="#8fbbff" strokeWidth="4" strokeLinecap="round" />
-    <circle cx="399" cy="65" r="6" fill="#c5dcff" /><circle cx="129" cy="75" r="4" fill="#c5dcff" />
-  </svg></div>;
 }
 
 function CheckIcon() { return <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 10 3.2 3.2L15 6.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>; }
