@@ -99,6 +99,26 @@ If the administrator sign-in reports that verification is unavailable, check the
 
 The app provides TOTP-based login and enrollment, not an automated account recovery channel. A verified administrator who loses both their authenticator and all recovery codes must contact an authorized server operator for the audited reset procedure. Keep the encryption key backed up through the operator's secret-management process.
 
+## Start and check ClamAV locally
+
+Run these commands from `backend` to start only ClamAV and wait for its health check.
+
+```powershell
+docker compose up -d --no-deps --wait clamav
+docker compose ps clamav
+```
+
+The Compose scanner publishes port 3310 only on `127.0.0.1`. Add the following values to the ignored `backend/.env`. Restart NestJS from `backend` to load the settings.
+
+```dotenv
+DOCUMENT_SCANNER_HOST=127.0.0.1
+DOCUMENT_SCANNER_PORT=3310
+```
+
+For a hosted scanner, restrict access to the backend over a private network. Keep the existing `DATABASE_URL` pointed at the home-server SSH tunnel when using ClamAV locally. The commands above start only the scanner service.
+
+In the [Import Centre](http://localhost:3000/admin/imports#upload-question-papers), submit the question paper PDF, any separate answer key PDF, and the JSON manifest for scanning and preview. A missing configuration, unavailable scanner, timeout, or incomplete verdict returns HTTP 503 and blocks uploads. A detected threat returns HTTP 422. Check `docker compose logs --tail 40 clamav` if it is unhealthy, and restart NestJS after changing its environment.
+
 ## Stage 5 customer examination engine
 
 The NestJS backend provides authenticated dynamic examination workspaces/catalogs, published free-sample paper discovery, saved practice and timed mock attempts, bilingual answer presentation, review markers, resume, server-side scoring, result history and owned result review. Attempt questions reference immutable Question Bank versions, and paper scoring rules are snapshotted when the attempt starts. Mock answers stay hidden until submission. Premium attempts fail closed because subscription entitlements are not implemented. KSR Higher and Lower appear under the `KSR` workspace while retaining their original exam/category identifiers. See the [Stage 5 examination API and Postman guide](docs/stage5-examination-api.md) and [SRS request mapping](docs/srs-requirement-mapping.md). The additive migration `20261223060000_customer_examination_engine_stage5` has been applied to the development PostgreSQL database through the existing SSH tunnel; use `cd backend && npm run db:migrate:deploy` for other environments.

@@ -153,8 +153,33 @@ test("administrator publication and unverified customer learning in a disposable
     await editor.getByLabel("Paper year").fill("2025");
     await editor.getByLabel("Exam session").fill("June");
     await editor.getByLabel("Question paper PDF", { exact: true }).setInputFiles(await pdf("test-paper.pdf", "Disposable question paper: select the first option."));
-    await editor.getByLabel("Separate answer key PDF").setInputFiles(await pdf("test-answer-key.pdf", "Disposable final answer key: 1 A."));
     await editor.getByLabel("Question JSON manifest").setInputFiles({ name: "test-manifest.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(fixture)) });
+    const answerKeyUpload = editor.getByLabel("Separate answer key PDF");
+    const cleanAnswerKey = await pdf("test-answer-key.pdf", "Disposable final answer key: 1 A.");
+    await answerKeyUpload.setInputFiles(cleanAnswerKey);
+
+    async function scanMustFail(status: number, message: string) {
+      const response = editor.waitForResponse(response => response.url() === api + prefix + "/imports/preview" && response.request().method() === "POST");
+      await editor.getByRole("button", { name: "Scan files and preview" }).click();
+      expect((await response).status()).toBe(status);
+      await expect(editor.getByRole("alert").filter({ hasText: message })).toBeVisible();
+      await expect(editor.getByRole("button", { name: "Save imported drafts" })).toHaveCount(0);
+      expect(await db.importBatch.count()).toBe(0);
+      expect(await db.sourceDocument.count()).toBe(0);
+    }
+
+    delete process.env.DOCUMENT_SCANNER_HOST;
+    try {
+      await scanMustFail(503, "Document malware scanning is not configured.");
+    } finally {
+      process.env.DOCUMENT_SCANNER_HOST = "127.0.0.1";
+    }
+
+    const antivirusTest = Buffer.from("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*");
+    await answerKeyUpload.setInputFiles({ name: "antivirus-test.pdf", mimeType: "application/pdf", buffer: antivirusTest });
+    await scanMustFail(422, "Malware was detected in an uploaded file. The upload was rejected.");
+
+    await answerKeyUpload.setInputFiles(cleanAnswerKey);
     await editor.getByRole("button", { name: "Scan files and preview" }).click();
     await expect(editor.getByText("File checks passed. Manifest validation passed.")).toBeVisible({ timeout: 45_000 });
     await editor.getByText("Question 1 · active", { exact: true }).click();
