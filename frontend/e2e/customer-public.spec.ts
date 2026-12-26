@@ -98,6 +98,50 @@ test("administrator dashboard and customer list render backend-shaped data witho
   await expect(page.getByText("Mobile: verified")).toBeVisible();
 });
 
+test("Account Test links KSR Higher and Lower to their respective subject-filtered paper lists", async ({ page }) => {
+  const levels = ["HIGHER", "LOWER"].map((level, index) => {
+    const id = `10000000-0000-4000-8000-00000000020${index + 1}`;
+    const name = level === "HIGHER" ? "Higher" : "Lower";
+    const category = { code: `ACCOUNTS_TEST_${level}`, name: `Account Test ${name}` };
+    const subjects = [
+      { id: `ksr-${level}`, code: "KSR", name: "Kerala Service Rules", topics: [], papers: [] },
+      { id: `kfc-${level}`, code: "KFC", name: "Kerala Financial Code", topics: [], papers: [] },
+    ];
+    const exam = { id, code: `AT_${level}`, name: category.name, categoryCode: category.code, subjects };
+    const papers = subjects.map(subject => ({ id: subject.id, paperCode: `TEST-${subject.id}`, paperYear: 2026,
+      session: "January", subject, questionCount: 4, mockDurationMinutes: 10 }));
+    return { category, exam, papers, name };
+  });
+  const catalog = [
+    { code: "KSR", name: "Kerala Service Rules", categories: levels.map(({ name }) => ({ code: `KSR_${name.toUpperCase()}`, name: `KSR ${name}` })), exams: [] },
+    ...levels.map(({ category, exam }) => ({ ...category, categories: [category], exams: [exam] })),
+  ];
+  await page.route("http://127.0.0.1:3100/**", route => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    if (["/public/examinations/catalog", "/examinations/catalog"].includes(pathname)) return json(catalog);
+    if (pathname === "/public/subscriptions/plans") return json([{ package: { code: "ACCOUNT_TEST_HIGHER_LOWER" },
+      regularPricePaise: 24900, accessDurationDays: 60, exams: [], categories: levels.map(({ category }) => category) }]);
+    for (const { exam, papers } of levels) {
+      if (pathname === `/examinations/${exam.id}/workspace`) return json({ exam, stats: {} });
+      if (pathname === `/examinations/${exam.id}/papers`) return json(papers);
+      if (pathname === `/examinations/${exam.id}/topics/performance`) return json([]);
+    }
+    return route.continue();
+  });
+  for (const { name, exam } of levels) {
+    await page.goto("/examinations/packages/ACCOUNT_TEST_HIGHER_LOWER");
+    await page.getByRole("link", { name: "Open Kerala Service Rules workspace" }).click();
+    await page.getByRole("link", { name: `${name} examination` }).click();
+    await expect(page.getByRole("heading", { name: `KSR ${name}`, exact: true, level: 1 })).toBeVisible();
+    const browse = page.getByRole("link", { name: "Browse papers" });
+    await expect(browse).toHaveAttribute("href", `/examinations/${exam.id}?subjectId=${exam.subjects[0].id}#papers`);
+    await browse.click();
+    await expect(page.getByRole("heading", { name: `2026 · TEST-${exam.subjects[0].id}` })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `2026 · TEST-${exam.subjects[1].id}` })).toHaveCount(0);
+  }
+});
+
 test("customer can complete practice, report a question, and review a server result", async ({ page }) => {
   const examId = "10000000-0000-4000-8000-000000000101";
   const paperId = "10000000-0000-4000-8000-000000000102";

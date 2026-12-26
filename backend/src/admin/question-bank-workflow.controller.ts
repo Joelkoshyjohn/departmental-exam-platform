@@ -16,9 +16,10 @@ import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
 export class QuestionBankWorkflowController {
   constructor(private readonly workflow: QuestionBankWorkflowService) {}
 
-  @Get("review/queue") queue(@Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("search") search?: string, @Query("paperId") paperId?: string) {
+  @Get("review/queue") queue(@Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("search") search?: string, @Query("paperId") paperId?: string, @Query("stage") stage?: string) {
     if (paperId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(paperId)) throw new BadRequestException("paperId must be a UUID");
-    return this.workflow.pendingQueue({ page: integer(page, 1, 100_000), pageSize: integer(pageSize, 25, 100), search, paperId });
+    if (stage !== undefined && stage !== "imported-drafts") throw new BadRequestException("Unsupported review queue stage");
+    return this.workflow.pendingQueue({ page: integer(page, 1, 100_000), pageSize: integer(pageSize, 25, 100), search, paperId, importedDrafts: stage === "imported-drafts" });
   }
   @Get("questions/:id/review") details(@Param("id", ParseUUIDPipe) id: string) { return this.workflow.details(id); }
   @Get("questions/:id/source-comparison") sourceComparison(@Param("id", ParseUUIDPipe) id: string) { return this.workflow.sourceComparison(id); }

@@ -20,9 +20,16 @@ const questionWithCurrentVersion = {
 export class QuestionBankWorkflowService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async pendingQueue(query: { page?: number; pageSize?: number; search?: string; paperId?: string }) {
+  async pendingQueue(query: { page?: number; pageSize?: number; search?: string; paperId?: string; importedDrafts?: boolean }) {
     const page = Math.max(1, query.page ?? 1); const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 25));
-    const where = { versions: { some: { lifecycle: QuestionLifecycle.PENDING_REVIEW } }, archivedAt: null, ...(query.paperId ? { paperId: query.paperId } : {}), ...(query.search ? { OR: [{ originalQuestionNumber: { contains: query.search, mode: "insensitive" as const } }, { versions: { some: { lifecycle: QuestionLifecycle.PENDING_REVIEW, questionText: { contains: query.search, mode: "insensitive" as const } } } }] } : {}) };
+    const lifecycle = query.importedDrafts ? QuestionLifecycle.DRAFT : QuestionLifecycle.PENDING_REVIEW;
+    const filter = { contains: query.search, mode: "insensitive" as const };
+    const where = { versions: { some: { lifecycle } }, archivedAt: null,
+      ...(query.importedDrafts ? { importBatchId: { not: null }, lifecycle: QuestionLifecycle.DRAFT } : {}),
+      ...(query.paperId ? { paperId: query.paperId } : {}),
+      ...(query.search ? { OR: [{ originalQuestionNumber: filter }, { paper: { paperCode: filter } },
+        { versions: { some: { lifecycle, OR: [{ questionText: filter }, { questionTextMl: filter }] } } }] } : {}),
+    };
     const [items, total] = await this.prisma.$transaction([
       this.prisma.question.findMany({ where, orderBy: { updatedAt: "asc" }, skip: (page - 1) * pageSize, take: pageSize, include: questionWithCurrentVersion }),
       this.prisma.question.count({ where }),

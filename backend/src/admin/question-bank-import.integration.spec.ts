@@ -79,12 +79,19 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
     const v2 = JSON.parse(await readFile(join(process.cwd(), "..", "docs", "examples", "question-bank-import-v2.example.json"), "utf8")) as Record<string, any>;
     v2.exam.exam_code = exam.code;
     v2.paper.paper_code = "SYNTHETIC-PAPER-2";
+    v2.paper.question_count = 100;
+    const example = v2.questions[0];
+    v2.questions = Array.from({ length: 100 }, (_, i) => ({ ...example, number: String(i + 1) }));
+    v2.questions[98] = { ...example, number: "99", status: "DELETED", official_answer: null, unresolved_reason: null,
+      booklet_mappings: example.booklet_mappings.map((mapping: Record<string, unknown>) => ({ ...mapping, official_answer: null })) };
+    v2.questions[99] = { ...example, number: "100", status: "UNRESOLVED", official_answer: null, unresolved_reason: "Synthetic transcription review required",
+      booklet_mappings: example.booklet_mappings.map((mapping: Record<string, unknown>) => ({ ...mapping, official_answer: null })) };
     separateForm.append("manifest", new Blob([JSON.stringify(v2)], { type: "application/json" }), "separate-manifest.json");
     separateForm.append("questionPaper", new Blob([Uint8Array.from(await separateQuestionPdf.save()).buffer as ArrayBuffer], { type: "application/pdf" }), "separate-paper.pdf");
     separateForm.append("answerKey", new Blob([Uint8Array.from(await separateAnswerPdf.save()).buffer as ArrayBuffer], { type: "application/pdf" }), "separate-answer.pdf");
     const separateResponse = await fetch(`${base}/imports`, { method: "POST", headers: { ...credentials, "Idempotency-Key": `test-${randomUUID()}` }, body: separateForm });
     const separateResult = await separateResponse.json() as { id: string; paperId: string; status: string };
-    assert.equal(separateResponse.status, 201);
+    assert.equal(separateResponse.status, 201, JSON.stringify(separateResult));
     assert.equal(separateResult.status, "IMPORTED");
     created.batchIds.push(separateResult.id); created.paperIds.push(separateResult.paperId);
     assert.equal(await prisma.sourceDocument.count({ where: { importBatchId: separateResult.id, mimeType: "application/pdf" } }), 2);
@@ -92,7 +99,19 @@ test("authorized multipart import stores Malayalam content as a draft; unauthent
     assert.equal(v2Paper.answerKeyType, "FINAL");
     assert.equal(v2Paper.scoringPolicy?.policyReference, v2.scoring_policy.reference);
     assert.equal(Number(v2Paper.scoringPolicy?.incorrectMarks), v2.scoring_policy.incorrect_marks);
-    const v2Question = await prisma.question.findFirstOrThrow({ where: { importBatchId: separateResult.id }, include: { versions: { include: { options: { orderBy: { originalOrder: "asc" } }, bookletMappings: true } } } });
+    assert.equal(await prisma.question.count({ where: { importBatchId: separateResult.id, lifecycle: "DRAFT" } }), 100);
+    assert.equal(await prisma.question.count({ where: { importBatchId: separateResult.id, sourceDisposition: "DELETED" } }), 1);
+    assert.equal(await prisma.question.count({ where: { importBatchId: separateResult.id, sourceDisposition: "UNRESOLVED" } }), 1);
+    const reviewUrl = `${base}/review/queue?paperId=${separateResult.paperId}`;
+    assert.equal((await fetch(`${reviewUrl}&stage=imported-drafts`)).status, 401);
+    const drafts = await fetch(`${reviewUrl}&stage=imported-drafts&search=SYNTHETIC-PAPER-2`, { headers: credentials }).then(reply => reply.json()) as { total: number };
+    const awaitingApproval = await fetch(reviewUrl, { headers: credentials }).then(reply => reply.json()) as { total: number };
+    assert.equal(drafts.total, 100);
+    assert.equal(awaitingApproval.total, 0);
+    const catalog = await fetch(new URL("/public/examinations/catalog", base));
+    assert.ok(catalog.ok);
+    assert.doesNotMatch(await catalog.text(), /SYNTHETIC-PAPER-2/);
+    const v2Question = await prisma.question.findFirstOrThrow({ where: { importBatchId: separateResult.id, originalQuestionNumber: "1" }, include: { versions: { include: { options: { orderBy: { originalOrder: "asc" } }, bookletMappings: true } } } });
     const v2Version = v2Question.versions[0];
     assert.equal(v2Version.originalLanguage, "ML");
     assert.equal(v2Version.reviewStatus, "UNREVIEWED");

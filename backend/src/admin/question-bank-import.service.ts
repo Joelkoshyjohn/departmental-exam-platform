@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
-import { createHash } from "node:crypto";
-import { ImportBatchStatus, QuestionLifecycle, QuestionSourceDisposition } from "../generated/prisma/client";
+import { createHash, randomUUID } from "node:crypto";
+import { ImportBatchStatus, Prisma, QuestionLifecycle, QuestionSourceDisposition } from "../generated/prisma/client";
 import { AuthenticatedUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma/prisma.service";
 import { CheckedUpload, DocumentSecurityService } from "./document-security.service";
@@ -246,27 +246,61 @@ export class QuestionBankImportService {
           await tx.paperScoringPolicy.create({ data: { ...(policy.id ? { id: policy.id } : {}), paperId: paper.id, correctMarks: policy.correctMarks, incorrectMarks: policy.incorrectMarks, unansweredMarks: policy.unansweredMarks, policyReference: policy.reference } });
         }
       }
-      for (const q of m.questions) {
-        const questionMeta = normalized.questionMetadata[q.originalQuestionNumber];
-        const question = await tx.question.create({ data: { paperId: paper.id, originalQuestionNumber: q.originalQuestionNumber, lifecycle: QuestionLifecycle.DRAFT, sourceDisposition: QuestionSourceDisposition[q.state], importBatchId: batchId, createdById: actorId } });
-        const version = await tx.questionVersion.create({ data: { questionId: question.id, version: 1, lifecycle: QuestionLifecycle.DRAFT, questionText: q.questionText.en, questionTextMl: q.questionText.ml, explanation: q.explanation?.en, explanationMl: q.explanation?.ml, originalLanguage: questionMeta.originalLanguage, correctOptionKey: q.correctAnswer, unresolvedReason: q.unresolvedReason, sourceDocumentId, sourcePage: q.questionPaperPage, officialAnswerKeyPage: q.answerKeyPage, officialAnswerKeyRef: m.paper.answerKeyReference, officialAnswerMetadata: { source: "official_import", answerKeyType: normalized.answerKeyType }, ruleReferences: q.ruleReferences as never, ruleEvidence: questionMeta.ruleEvidence as never, reviewEvidence: { sourceDocumentReference: questionMeta.sourceDocumentReference, officialSourceUrl: questionMeta.officialSourceUrl, importedAt: new Date().toISOString(), verified: false }, assets: q.assetReferences as never, options: { create: q.options.map((option) => ({ optionKey: option.key, originalOrder: option.originalOrder, optionText: option.text.en, optionTextMl: option.text.ml })) } } });
-        const topicCodes = [...new Set(q.topics)];
-        if (topicCodes.length) {
-          const topicRows = await tx.topic.findMany({ where: { subjectId, code: { in: topicCodes }, archivedAt: null }, select: { id: true, code: true } });
-          if (topicRows.length !== topicCodes.length) throw new BadRequestException(`Question ${q.originalQuestionNumber} references an unavailable topic`);
-          await tx.questionTopic.createMany({ data: topicRows.map((topic) => ({ questionId: question.id, topicId: topic.id })) });
-        }
-        const mappingInputs = questionMeta.bookletMappings ?? booklets.map((booklet) => ({ bookletCode: booklet.code, optionOrder: [...q.options].sort((a, b) => a.originalOrder - b.originalOrder).map((option) => option.key), officialCorrectOptionKey: q.correctAnswer, answerKeyPage: q.answerKeyPage }));
-        await Promise.all(mappingInputs.map((mapping) => {
-          const booklet = booklets.find((row) => row.code === mapping.bookletCode);
-          if (!booklet) throw new BadRequestException(`Question ${q.originalQuestionNumber} references an unavailable booklet`);
-          return tx.bookletQuestionMapping.create({ data: { paperBookletId: booklet.id, questionVersionId: version.id, originalQuestionNumber: q.originalQuestionNumber, optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: mapping.officialCorrectOptionKey, answerKeyPage: mapping.answerKeyPage } });
+      const topicCodes = [...new Set(m.questions.flatMap(question => question.topics))];
+      const topics = topicCodes.length ? await tx.topic.findMany({
+        where: { subjectId, code: { in: topicCodes }, archivedAt: null }, select: { id: true, code: true },
+      }) : [];
+      const topicsByCode = new Map(topics.map(topic => [topic.code, topic.id]));
+      const bookletsByCode = new Map(booklets.map(booklet => [booklet.code, booklet.id]));
+      const candidates = m.questions.map(question => ({
+        question, questionId: randomUUID(), versionId: randomUUID(), metadata: normalized.questionMetadata[question.originalQuestionNumber],
+      }));
+      const importedAt = new Date().toISOString();
+
+      // Group the writes to keep paper-sized imports within the transaction deadline over the SSH tunnel.
+      await tx.question.createMany({ data: candidates.map(({ question, questionId }) => ({
+        id: questionId, paperId: paper.id, originalQuestionNumber: question.originalQuestionNumber,
+        lifecycle: QuestionLifecycle.DRAFT, sourceDisposition: QuestionSourceDisposition[question.state],
+        importBatchId: batchId, createdById: actorId,
+      })) });
+      await tx.questionVersion.createMany({ data: candidates.map(({ question: q, questionId, versionId, metadata }) => ({
+        id: versionId, questionId, version: 1, lifecycle: QuestionLifecycle.DRAFT,
+        questionText: q.questionText.en, questionTextMl: q.questionText.ml, explanation: q.explanation?.en,
+        explanationMl: q.explanation?.ml, originalLanguage: metadata.originalLanguage, correctOptionKey: q.correctAnswer,
+        unresolvedReason: q.unresolvedReason, sourceDocumentId, sourcePage: q.questionPaperPage,
+        officialAnswerKeyPage: q.answerKeyPage, officialAnswerKeyRef: m.paper.answerKeyReference,
+        officialAnswerMetadata: { source: "official_import", answerKeyType: normalized.answerKeyType },
+        ruleReferences: q.ruleReferences, ruleEvidence: metadata.ruleEvidence as unknown as Prisma.InputJsonValue,
+        reviewEvidence: { sourceDocumentReference: metadata.sourceDocumentReference, officialSourceUrl: metadata.officialSourceUrl, importedAt, verified: false },
+        assets: q.assetReferences as unknown as Prisma.InputJsonValue,
+      })) });
+      await tx.answerOption.createMany({ data: candidates.flatMap(({ question, versionId }) => question.options.map(option => ({
+        questionVersionId: versionId, optionKey: option.key, originalOrder: option.originalOrder,
+        optionText: option.text.en, optionTextMl: option.text.ml,
+      }))) });
+      const topicLinks = candidates.flatMap(({ question, questionId }) => [...new Set(question.topics)].map(code => {
+        const topicId = topicsByCode.get(code);
+        if (!topicId) throw new BadRequestException(`Question ${question.originalQuestionNumber} references an unavailable topic`);
+        return { questionId, topicId };
+      }));
+      if (topicLinks.length) await tx.questionTopic.createMany({ data: topicLinks });
+      const bookletMappings = candidates.flatMap(({ question: q, versionId, metadata }) => {
+        const mappings = metadata.bookletMappings ?? booklets.map(booklet => ({
+          bookletCode: booklet.code, optionOrder: [...q.options].sort((a, b) => a.originalOrder - b.originalOrder).map(option => option.key),
+          officialCorrectOptionKey: q.correctAnswer, answerKeyPage: q.answerKeyPage,
         }));
-      }
+        return mappings.map(mapping => {
+          const paperBookletId = bookletsByCode.get(mapping.bookletCode);
+          if (!paperBookletId) throw new BadRequestException(`Question ${q.originalQuestionNumber} references an unavailable booklet`);
+          return { paperBookletId, questionVersionId: versionId, originalQuestionNumber: q.originalQuestionNumber,
+            optionOrder: mapping.optionOrder, officialCorrectOptionKey: mapping.officialCorrectOptionKey, answerKeyPage: mapping.answerKeyPage };
+        });
+      });
+      if (bookletMappings.length) await tx.bookletQuestionMapping.createMany({ data: bookletMappings });
       await tx.importBatch.update({ where: { id: batchId }, data: { status: ImportBatchStatus.IMPORTED, paperId: paper.id } });
       await tx.adminAuditLog.create({ data: { actorUserId: actorId, targetType: "question_import", targetRecordId: batchId, action: "question_bank.import.completed" } });
       return { paperId: paper.id };
-    });
+    }, { timeout: 30_000 });
   }
 }
 function maxQuestions() { const value = Number(process.env.IMPORT_MAX_QUESTIONS ?? 500); if (!Number.isInteger(value) || value < 1 || value > 5000) throw new BadRequestException("IMPORT_MAX_QUESTIONS is invalid"); return value; }

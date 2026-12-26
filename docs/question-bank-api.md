@@ -134,7 +134,7 @@ These routes require a verified, MFA-verified `ADMIN` or `SUPER_ADMIN` session. 
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` | `/admin/question-bank/review/queue` | Paginated pending review; supports `page`, `pageSize`, `search`, `paperId` |
+| `GET` | `/admin/question-bank/review/queue` | Paginated pending review. Supports `page`, `pageSize`, `search`, and `paperId`. Set `stage=imported-drafts` to inspect imported draft versions. Search accepts paper code, original question number, and English or Malayalam text. |
 | `GET` | `/admin/question-bank/questions/:id/review` | Question, paper/scoring, source evidence and review history |
 | `GET` | `/admin/question-bank/papers/:id/review` | Paper and its reviewable question details |
 | `GET` | `/admin/question-bank/questions/:id/source-comparison` | Stored source references and permission evidence; actual file preview uses the audited private document route |

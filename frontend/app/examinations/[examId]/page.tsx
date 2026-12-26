@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Suspense } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError, formatDate } from "../../../lib/api";
 import { useLanguage } from "../../language-provider";
@@ -31,7 +31,9 @@ function ExamWorkspaceContent() {
   const { language } = useLanguage();
   const [year, setYear] = useState("");
   const [session, setSession] = useState("");
-  const [subjectId, setSubjectId] = useState("");
+  const linkedSubject = useSearchParams().get("subjectId") ?? "";
+  const [selectedSubject, setSubjectId] = useState<string | null>(null);
+  const subjectId = selectedSubject ?? linkedSubject;
   const [paperSearch, setPaperSearch] = useState("");
   const [topicId, setTopicId] = useState("");
   const [topicMatches, setTopicMatches] = useState<{ topicId: string; ids: Set<string> } | null>(null);
