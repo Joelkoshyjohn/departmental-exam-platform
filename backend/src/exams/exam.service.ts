@@ -24,7 +24,7 @@ const publishedQuestionWhere = {
 };
 const attemptDetails = {
   exam: { select: { name: true } },
-  paper: { select: { paperCode: true, paperYear: true, session: true } },
+  paper: { select: { paperCode: true, paperYear: true, session: true, sourceDocument: { select: { sourceOwner: true, metadata: true } }, answerKeyDocument: { select: { metadata: true } } } },
 } satisfies Prisma.ExamAttemptInclude;
 const attemptTransaction = { maxWait: 5_000, timeout: 30_000 };
 
@@ -148,7 +148,7 @@ export class ExamService {
     const hasPremium = await this.entitlements.hasExamAccess(customerId, examId);
     const papers = await this.prisma.examinationPaper.findMany({
       where: { archivedAt: null, ...(query.year !== undefined ? { paperYear: query.year } : {}), ...(query.session ? { session: query.session } : {}), ...(query.paperCode ? { paperCode: { contains: query.paperCode, mode: "insensitive" as const } } : {}), subject: { examId, archivedAt: null, ...(query.subjectId ? { id: query.subjectId } : {}), exam: { archivedAt: null, category: { isActive: true, archivedAt: null } } }, questions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, archivedAt: null, withdrawnAt: null, sourceDisposition: QuestionSourceDisposition.ACTIVE, ...(query.topicId ? { topics: { some: { topicId: query.topicId, topic: { archivedAt: null, subject: { examId } } } } } : {}), versions: { some: { lifecycle: QuestionLifecycle.PUBLISHED, publishedAt: { not: null } } } } } },
-      orderBy: [{ paperYear: "desc" }, { session: "asc" }], include: { subject: { select: { id: true, name: true } } },
+      orderBy: [{ paperYear: "desc" }, { session: "asc" }], include: { subject: { select: { id: true, name: true } }, sourceDocument: { select: { sourceOwner: true } } },
     });
     const withCounts = await Promise.all(papers.map(async paper => {
       const versions = await this.prisma.questionVersion.findMany({ where: { ...publishedWhere, question: { ...publishedWhere.question, paperId: paper.id } }, select: { accessTier: true } });
@@ -157,6 +157,7 @@ export class ExamService {
         id: paper.id, subjectId: paper.subjectId, subject: paper.subject,
         paperYear: paper.paperYear, session: paper.session, paperCode: paper.paperCode,
         bookletCode: paper.bookletCode, examDate: paper.examDate,
+        sourceAttribution: paper.sourceDocument?.sourceOwner ? { owner: paper.sourceDocument.sourceOwner } : null,
         questionCount, canPracticeFullPaper: questionCount === versions.length,
       };
     }));
@@ -428,7 +429,16 @@ export class ExamService {
     ]));
     return {
       id: attempt.id, examId: attempt.examId, paperId: attempt.paperId, examName: attempt.exam?.name ?? null,
-      paper: attempt.paper ?? null, scoringRules: [...scoringRules.values()], serverTime: new Date(),
+      paper: attempt.paper ? {
+        paperCode: attempt.paper.paperCode, paperYear: attempt.paper.paperYear, session: attempt.paper.session,
+        sourceAttribution: attempt.paper.sourceDocument?.sourceOwner ? {
+          owner: attempt.paper.sourceDocument.sourceOwner,
+          ...(finalReview ? {
+            questionPaperUrl: safeOfficialUrl(attempt.paper.sourceDocument.metadata),
+            finalKeyUrl: safeOfficialUrl(attempt.paper.answerKeyDocument?.metadata),
+          } : {}),
+        } : null,
+      } : null, scoringRules: [...scoringRules.values()], serverTime: new Date(),
       mode: attempt.mode, status: attempt.status, language: attempt.language, startedAt: attempt.startedAt, deadlineAt: attempt.deadlineAt,
       completedAt: attempt.completedAt, result: attempt.status === ExamAttemptStatus.IN_PROGRESS ? null : { totalScore: attempt.totalScore, maximumScore: attempt.maximumScore, correctCount: attempt.correctCount, incorrectCount: attempt.incorrectCount, skippedCount: attempt.skippedCount, deletedCount: attempt.deletedCount, accuracyPercent: attempt.accuracyPercent, durationSeconds: attempt.durationSeconds },
       questions: attempt.questions.map((q: any) => this.serializeQuestion(q, showAnswers && (finalReview || !!q.answeredAt), attempt.language)),
@@ -443,6 +453,11 @@ export class ExamService {
 }
 
 function choose(en: string | null, ml: string | null, lang: ContentLanguage) { return lang === ContentLanguage.ML ? (ml ?? en) : (en ?? ml); }
+function safeOfficialUrl(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || !("officialUrl" in metadata) || typeof metadata.officialUrl !== "string") return null;
+  try { const url = new URL(metadata.officialUrl); return url.protocol === "https:" ? url.toString() : null; }
+  catch { return null; }
+}
 function shuffle<T>(items: T[]) { const copy = [...items]; for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; } return copy; }
 function milli(value: string) { const [whole, frac = ""] = value.split("."); const sign = whole.startsWith("-") ? -1 : 1; return sign * (Math.abs(Number(whole)) * 1000 + Number(frac.padEnd(3, "0").slice(0, 3))); }
 function fixed(value: string) { return fixedMills(milli(value)); }

@@ -15,6 +15,7 @@ backend/src/generated/prisma/
 
 # Test and coverage output
 coverage/
+tmp/
 
 # Environment files
 .env

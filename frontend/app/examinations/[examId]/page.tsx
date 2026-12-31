@@ -6,10 +6,12 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError, formatDate } from "../../../lib/api";
 import { useLanguage } from "../../language-provider";
+import SourceCredit, { type SourceAttribution } from "../source-credit";
 
 type Paper = {
   id: string; paperYear: number; paperCode: string; session?: string; questionCount: number;
   canPracticeFullPaper?: boolean; subject: { id: string; name: string };
+  sourceAttribution?: SourceAttribution | null;
   mockDurationMinutes?: number | null; latestResultId?: string | null; resumableAttemptId?: string | null;
 };
 type Topic = { id: string; name: string };
@@ -85,6 +87,7 @@ function ExamWorkspaceContent() {
         {paperResults.length ? <ul className="mt-4 divide-y divide-slate-100">{paperResults.map(paper => <li className="py-4" key={paper.id}>
           <h3 className="font-bold">{paper.paperYear} · {paper.paperCode}</h3>
           <p className="mt-1 text-sm text-slate-600">{paper.subject.name}{paper.session ? ` · ${paper.session}` : ""} · {paper.questionCount} available questions{paper.mockDurationMinutes ? ` · ${paper.mockDurationMinutes}-minute mock` : ""}</p>
+          <SourceCredit source={paper.sourceAttribution} />
           {paper.latestResultId && <p className="mt-1 text-sm font-semibold text-blue-900">Previous submission available</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {paper.canPracticeFullPaper === false ? <Link className="premium-button premium-button--soft" href="/subscriptions">See access plans for this paper</Link> : <>

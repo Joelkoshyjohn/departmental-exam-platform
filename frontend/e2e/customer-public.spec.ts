@@ -179,7 +179,7 @@ test("customer can complete practice, report a question, and review a server res
     if (url.pathname === "/subscriptions/me") return json({ subscriptions: [], entitlements: [], trial: null, mobileVerifiedAt: null });
     if (url.pathname === "/subscriptions/notifications") return json({ items: [], page: 1, pageSize: 5, total: 0 });
     if (url.pathname === "/examinations/" + examId + "/workspace") return json({ exam: { id: examId, code: "MOP", name: "Manual of Office Procedure" }, stats: { availablePapers: 1, availableQuestions: 1, completedPapers: 0, totalAttempts: 0, completedAttempts: 0, unfinishedAttempts: 0, answeredQuestions: 0, questionsAttempted: 0, correctAnswers: 0, incorrectAnswers: 0, accuracyPercent: null, completionPercent: 0, savedBookmarks: 0, unresolvedMistakes: 0, recentActivity: [] } });
-    if (url.pathname === `/examinations/${examId}/papers`) return json([{ id: paperId, paperYear: 2025, session: "Main", paperCode: "P1", questionCount: 1, subject: { name: "General" } }]);
+    if (url.pathname === `/examinations/${examId}/papers`) return json([{ id: paperId, paperYear: 2025, session: "Main", paperCode: "P1", questionCount: 1, subject: { name: "General" }, sourceAttribution: { owner: "Fixture owner" } }]);
     if (url.pathname === `/examinations/${examId}/practice` && request.method() === "POST") return json({ id: attemptId }, 201);
     if (url.pathname === `/examinations/${examId}/mock-exams` && request.method() === "POST") { activeAttemptId = mockAttemptId; activeMode = "MOCK"; selectedOptionKey = null; markedForReview = false; submitted = false; return json({ id: mockAttemptId }, 201); }
     if (url.pathname === `/examination-attempts/${activeAttemptId}` && request.method() === "GET") return json({ id: activeAttemptId, examId, mode: activeMode, status: "IN_PROGRESS", language: activeLanguage, startedAt: "2026-01-01T00:00:00.000Z", ...(activeMode === "MOCK" ? { deadlineAt: new Date(Date.now() + 15 * 60_000).toISOString() } : {}), questions: [{ id: attemptQuestionId, questionId, questionVersionId: "version-test", position: 1, questionText: activeLanguage === "ML" ? "ഈ ചോദ്യം മലയാളത്തിലാണ്." : "Which option is correct?", options: [{ key: "A", text: activeLanguage === "ML" ? "ആദ്യ ഉത്തരം" : "First option" }, { key: "B", text: activeLanguage === "ML" ? "രണ്ടാമത്തെ ഉത്തരം" : "Second option" }], selectedOptionKey, markedForReview, ...(activeMode === "PRACTICE" && selectedOptionKey ? { correctOptionKey: "B", isCorrect: selectedOptionKey === "B", explanation: "Test fixture explanation" } : {}) }] });
@@ -189,7 +189,7 @@ test("customer can complete practice, report a question, and review a server res
     if (url.pathname === `/question-bank/reports/questions/${questionId}` && request.method() === "POST") return json({ id: "report-test", status: "OPEN" }, 201);
     if (url.pathname === "/revision/bookmarks" && request.method() === "POST") return json({ id: "bookmark-test" }, 201);
     if (url.pathname === `/examination-attempts/${activeAttemptId}/submit` && request.method() === "POST") { submitted = true; return json({ id: activeAttemptId, status: "COMPLETED" }, 201); }
-    if (url.pathname === `/examination-attempts/${activeAttemptId}/result`) return json({ id: activeAttemptId, examId, mode: activeMode, status: submitted ? "COMPLETED" : "IN_PROGRESS", completedAt: "2026-01-01T00:10:00.000Z", result: { totalScore: "1.000", maximumScore: "1.000", correctCount: 1, incorrectCount: 0, skippedCount: 0, deletedCount: 0, accuracyPercent: "100.000", durationSeconds: 600 }, questions: [{ id: attemptQuestionId, questionText: "Which option is correct?", selectedOptionKey, correctOptionKey: "B", isCorrect: selectedOptionKey === "B", explanation: "Test fixture explanation", options: [{ key: "A", text: "First option" }, { key: "B", text: "Second option" }] }] });
+    if (url.pathname === `/examination-attempts/${activeAttemptId}/result`) return json({ id: activeAttemptId, examId, mode: activeMode, status: submitted ? "COMPLETED" : "IN_PROGRESS", completedAt: "2026-01-01T00:10:00.000Z", paper: { paperCode: "P1", paperYear: 2025, session: "Main", sourceAttribution: { owner: "Fixture owner", questionPaperUrl: "https://example.test/question.pdf", finalKeyUrl: "https://example.test/final-key.pdf" } }, result: { totalScore: "1.000", maximumScore: "1.000", correctCount: 1, incorrectCount: 0, skippedCount: 0, deletedCount: 0, accuracyPercent: "100.000", durationSeconds: 600 }, questions: [{ id: attemptQuestionId, questionText: "Which option is correct?", selectedOptionKey, correctOptionKey: "B", isCorrect: selectedOptionKey === "B", explanation: "Test fixture explanation", options: [{ key: "A", text: "First option" }, { key: "B", text: "Second option" }] }] });
     if (url.pathname === `/examinations/${examId}/topics/performance`) return json([{ topicId, topicName: "Office procedure", eligibleQuestions: 1, correctAnswers: 1, incorrectAnswers: 0, accuracyPercent: 100 }]);
     return json({ message: "Not found" }, 404);
   });
@@ -201,6 +201,7 @@ test("customer can complete practice, report a question, and review a server res
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.getByRole("link", { name: "Browse examinations" }).click();
   await page.getByRole("link", { name: "Open study workspace" }).click();
+  await expect(page.getByText("Source: Fixture owner")).toBeVisible();
   await page.getByRole("button", { name: "Random practice" }).click();
   await expect(page.getByRole("heading", { name: "Question 1 of 1" })).toBeVisible();
   await page.getByLabel("Question language").selectOption("ML");
@@ -218,6 +219,7 @@ test("customer can complete practice, report a question, and review a server res
   await expect(page).toHaveURL(new RegExp(`/results/${attemptId}$`));
   await expect(page.getByRole("heading", { name: "Practice result" })).toBeVisible();
   await expect(page.getByText("1.000 / 1.000")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Official final key" })).toHaveAttribute("href", "https://example.test/final-key.pdf");
   await page.getByRole("link", { name: "Study this examination" }).click();
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Timed mock exam" }).click();

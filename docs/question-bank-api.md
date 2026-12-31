@@ -138,6 +138,7 @@ These routes require a verified, MFA-verified `ADMIN` or `SUPER_ADMIN` session. 
 | `GET` | `/admin/question-bank/questions/:id/review` | Question, paper/scoring, source evidence and review history |
 | `GET` | `/admin/question-bank/papers/:id/review` | Paper and its reviewable question details |
 | `GET` | `/admin/question-bank/questions/:id/source-comparison` | Stored source references and permission evidence; actual file preview uses the audited private document route |
+| `PATCH` | `/admin/question-bank/documents/:id/permission-evidence` | Update provenance, source owner, permission status and evidence reference for an existing document; records an admin audit event. `CONFIRMED` requires a nonempty `permissionEvidenceRef`. The Review screen exposes this action beside each attached source document. |
 | `POST` | `/admin/question-bank/questions/:id/validate` | Validate content/evidence and move `DRAFT` to `VALIDATED` |
 | `POST` | `/admin/question-bank/questions/:id/submit-review` | Submit `VALIDATED` to `PENDING_REVIEW` |
 | `POST` | `/admin/question-bank/questions/:id/approve` | Approve eligible pending question; server records reviewer and timestamp |

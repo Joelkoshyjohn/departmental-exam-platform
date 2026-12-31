@@ -4,6 +4,8 @@ This repository contains a Next.js frontend and a NestJS API. The backend uses P
 
 ## UI design and paper review
 
+The [KSR verification checkpoint](docs/ksr-verification-2027-01-01.md) records the read-only audit of the seven existing papers, official final-key comparisons, Malayalam field review queue, and remaining approval gates. No KSR paper is published yet. The administrator Review screen can update an existing source document's permission evidence through the audited API; an authorized administrator must assess and record the evidence before validation. Customer paper listings show source ownership, and completed attempt results link to the recorded official paper and final key when available.
+
 Use the reusable [departmental UI design skill](.agents/skills/departmental-ui-design/SKILL.md) for future interface work. The shared design system supports responsive navigation, Malayalam typography, reduced motion, keyboard-accessible paper tables and explicit publication confirmations.
 
 Administrators can select multiple papers in **Review & publishing**, validate, submit, independently approve and publish approved questions with per-question success/failure/skipped results. See the [bulk workflow and verification guide](docs/premium-ui-workflow.md) for exact steps, API additions and partial-publication behavior. Real imported drafts must never be published during testing.

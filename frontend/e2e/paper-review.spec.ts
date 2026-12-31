@@ -77,3 +77,34 @@ test("review details remain available when source comparison fails", async ({ pa
   await page.getByRole("button", { name: "Save review action" }).click();
   await expect(page.getByText(/Load the source comparison before approving/)).toBeVisible();
 });
+
+test("existing source evidence requires a reference and uses the audited update route", async ({ page }) => {
+  let evidenceRef: string | null = null;
+  const updates: unknown[] = [];
+  await page.route("http://127.0.0.1:3100/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path === "/auth/me" || path === "/admin/profile") return json({ user: { id: "reviewer", name: "Reviewer", role: "ADMIN", emailVerifiedAt: "2026-01-01" } });
+    if (path === "/admin/question-bank/review/papers") return json({ total: 0, items: [] });
+    if (path === "/admin/question-bank/review/queue") return json({ total: 1, items: [{ id: "question-test", originalQuestionNumber: "4", paper: { paperCode: "TEST-PAPER" } }] });
+    if (path === "/admin/question-bank/questions/question-test/review") return json({ id: "question-test", originalQuestionNumber: "4", currentVersion: { lifecycle: "DRAFT", questionText: "Synthetic question", options: [], correctOptionKey: "A", sourcePage: 1, officialAnswerKeyPage: 1 } });
+    if (path === "/admin/question-bank/questions/question-test/source-comparison") return json({ sourceDocuments: { question: { id: "source-test", provenance: "Synthetic paper", sourceOwner: "Fixture owner", reproductionPermissionStatus: evidenceRef ? "CONFIRMED" : "UNKNOWN", permissionEvidenceRef: evidenceRef }, answerKey: null }, authorizedDownloadRoutes: [] });
+    if (path === "/admin/question-bank/documents/source-test/permission-evidence") {
+      const body = route.request().postDataJSON(); updates.push(body); evidenceRef = body.permissionEvidenceRef;
+      return json({ id: "source-test", ...body });
+    }
+    return route.continue();
+  });
+  await page.goto("/admin/review");
+  await page.getByRole("button", { name: "Review details" }).click();
+  await page.getByText("Edit source evidence").click();
+  const form = page.getByRole("button", { name: "Save source evidence" }).locator("xpath=ancestor::form");
+  await form.getByRole("combobox", { name: "Reproduction permission" }).selectOption("CONFIRMED");
+  await form.getByRole("button", { name: "Save source evidence" }).click();
+  await expect(page.getByText(/Enter a permission evidence reference/)).toBeVisible();
+  expect(updates).toHaveLength(0);
+  await form.getByRole("textbox", { name: "Permission evidence reference" }).fill("https://example.test/permission");
+  await form.getByRole("button", { name: "Save source evidence" }).click();
+  await expect(page.getByText(/Source evidence saved in the audit log/)).toBeVisible();
+  expect(updates).toEqual([{ provenance: "Synthetic paper", sourceOwner: "Fixture owner", reproductionPermissionStatus: "CONFIRMED", permissionEvidenceRef: "https://example.test/permission" }]);
+});

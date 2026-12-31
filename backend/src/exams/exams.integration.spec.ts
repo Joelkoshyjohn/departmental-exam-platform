@@ -73,8 +73,9 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     await post(`/examination-attempts/${bookmarkPractice.id}/submit`);
     const topicPerformance = await fetch(`${root}/examinations/${exam.id}/topics/performance`, { headers: headers() }).then(r => r.json()) as Array<{ topicId: string; eligibleQuestions: number }>;
     assert.equal(topicPerformance[0].topicId, topic.id); assert.equal(topicPerformance[0].eligibleQuestions, 3);
-    const papers = await fetch(`${root}/examinations/${exam.id}/papers?year=2025&paperCode=P1`, { headers: headers() }).then(r => r.json()) as Array<{ id: string; questionCount: number }>;
+    const papers = await fetch(`${root}/examinations/${exam.id}/papers?year=2025&paperCode=P1`, { headers: headers() }).then(r => r.json()) as Array<{ id: string; questionCount: number; sourceAttribution?: { owner: string; questionPaperUrl?: string } }>;
     assert.equal(papers[0].id, paper.id); assert.equal(papers[0].questionCount, 3);
+    assert.deepEqual(papers[0].sourceAttribution, { owner: "Fixture owner" });
     assert.equal("officialAnswerKeyRef" in papers[0], false);
     assert.equal("answerKeyDocumentId" in papers[0], false);
     assert.equal("sourceDocumentId" in papers[0], false);
@@ -98,8 +99,9 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     await db.question.update({ where: { id: questionIds[2] }, data: { sourceDisposition: "DELETED" } });
     const resultResponses = await Promise.all([post(`/examination-attempts/${practice.id}/submit`), post(`/examination-attempts/${practice.id}/submit`)]);
     assert.deepEqual(resultResponses.map(r => r.status), [201, 201]);
-    const result = await fetch(`${root}/examination-attempts/${practice.id}/result`, { headers: headers() }).then(r => r.json()) as { result: { totalScore: string; maximumScore: string; correctCount: number; incorrectCount: number; deletedCount: number } };
+    const result = await fetch(`${root}/examination-attempts/${practice.id}/result`, { headers: headers() }).then(r => r.json()) as { paper: { sourceAttribution: { owner: string; questionPaperUrl: string; finalKeyUrl: string } }; result: { totalScore: string; maximumScore: string; correctCount: number; incorrectCount: number; deletedCount: number } };
     assert.equal(Number(result.result.totalScore), 0.75); assert.equal(Number(result.result.maximumScore), 2); assert.equal(result.result.correctCount, 1); assert.equal(result.result.incorrectCount, 1); assert.equal(result.result.deletedCount, 1);
+    assert.deepEqual(result.paper.sourceAttribution, { owner: "Fixture owner", questionPaperUrl: "https://example.test/question.pdf", finalKeyUrl: "https://example.test/answer.pdf" });
     const completedPaper = (await fetch(`${root}/examinations/${exam.id}/papers`, { headers: headers() }).then(r => r.json())).find((item: { id: string }) => item.id === paper.id);
     assert.equal(completedPaper.latestResultId, practice.id);
     assert.equal(completedPaper.resumableAttemptId, null);
@@ -118,8 +120,9 @@ test("customer examination workspaces, practice, mock security, scoring and owne
     assert.equal(JSON.stringify(mockAttempt).includes("correctOptionKey"), false);
     const concurrentAnswers = await Promise.all([put(`/examination-attempts/${mockAttempt.id}/questions/${mockAttempt.questions[0].id}/answer`, { optionKey: "A" }), put(`/examination-attempts/${mockAttempt.id}/questions/${mockAttempt.questions[0].id}/answer`, { optionKey: "A" })]);
     assert.deepEqual(concurrentAnswers.map(r => r.status), [200, 200]);
-    const resumed = await fetch(`${root}/examination-attempts/${mockAttempt.id}`, { headers: headers() }).then(r => r.json()) as { questions: Array<{ selectedOptionKey: string | null; correctOptionKey?: string }> };
+    const resumed = await fetch(`${root}/examination-attempts/${mockAttempt.id}`, { headers: headers() }).then(r => r.json()) as { paper: { sourceAttribution: { owner: string; questionPaperUrl?: string; finalKeyUrl?: string } }; questions: Array<{ selectedOptionKey: string | null; correctOptionKey?: string }> };
     assert.equal(resumed.questions[0].selectedOptionKey, "A"); assert.equal(resumed.questions.some(q => "correctOptionKey" in q), false);
+    assert.deepEqual(resumed.paper.sourceAttribution, { owner: "Fixture owner" }, "active mock responses do not expose source links that may contain answer keys");
     await db.examAttempt.update({ where: { id: mockAttempt.id }, data: { deadlineAt: new Date(Date.now() - 1000) } });
     const expired = await fetch(`${root}/examination-attempts/${mockAttempt.id}`, { headers: headers() }).then(r => r.json()) as { status: string; result: unknown };
     assert.equal(expired.status, "EXPIRED"); assert.ok(expired.result);
@@ -233,4 +236,4 @@ test("customer examination workspaces, practice, mock security, scoring and owne
 
 async function actor(prisma: PrismaService, label: string, role: "ADMIN" | "CUSTOMER" | "SUPER_ADMIN") { return prisma.user.create({ data: { name: label, email: `stage5-${label}-${randomUUID()}@example.test`, passwordHash: "synthetic", role, emailVerifiedAt: new Date() } }); }
 async function session(prisma: PrismaService, userId: string, mfa = false) { const token = randomBytes(32).toString("base64url"); const csrf = randomBytes(32).toString("base64url"); await prisma.session.create({ data: { userId, tokenHash: hashSecret(token), csrfTokenHash: hashSecret(csrf), expiresAt: new Date(Date.now() + 60 * 60_000), mfaVerifiedAt: mfa ? new Date() : null } }); return { token, csrf }; }
-async function sourceDocument(prisma: PrismaService, userId: string, label: string) { const bytes = Buffer.from(`Stage 5 synthetic ${label}`); return prisma.sourceDocument.create({ data: { originalFileName: `${label}.pdf`, mimeType: "application/pdf", sha256: createHash("sha256").update(bytes).digest("hex"), storageReference: `${randomUUID()}.pdf`, pageCount: 1, provenance: "Synthetic source", sourceOwner: "Fixture owner", reproductionPermissionStatus: "CONFIRMED", permissionEvidenceRef: "synthetic permission evidence", sourceReference: `s5-${randomUUID()}`, uploadedById: userId } }); }
+async function sourceDocument(prisma: PrismaService, userId: string, label: string) { const bytes = Buffer.from(`Stage 5 synthetic ${label}`); return prisma.sourceDocument.create({ data: { originalFileName: `${label}.pdf`, mimeType: "application/pdf", sha256: createHash("sha256").update(bytes).digest("hex"), storageReference: `${randomUUID()}.pdf`, pageCount: 1, metadata: { officialUrl: `https://example.test/${label}.pdf` }, provenance: "Synthetic source", sourceOwner: "Fixture owner", reproductionPermissionStatus: "CONFIRMED", permissionEvidenceRef: "synthetic permission evidence", sourceReference: `s5-${randomUUID()}`, uploadedById: userId } }); }

@@ -161,6 +161,29 @@ function Review() {
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
+  async function saveSourceEvidence(event: FormEvent<HTMLFormElement>, documentId: string) {
+    event.preventDefault();
+    if (!detail) return;
+    const form = new FormData(event.currentTarget);
+    const status = String(form.get("reproductionPermissionStatus"));
+    const reference = String(form.get("permissionEvidenceRef") ?? "").trim();
+    if (status === "CONFIRMED" && !reference) { setError("Enter a permission evidence reference before confirming reproduction permission."); return; }
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await request(`/admin/question-bank/documents/${documentId}/permission-evidence`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          provenance: String(form.get("provenance") ?? "").trim(),
+          sourceOwner: String(form.get("sourceOwner") ?? "").trim(),
+          reproductionPermissionStatus: status,
+          permissionEvidenceRef: reference || undefined,
+        }),
+      });
+      setEvidence(await request<Comparison>(`/admin/question-bank/questions/${detail.id}/source-comparison`));
+      setMessage("Source evidence saved in the audit log. Review each document before confirming permission.");
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
   const version = detail?.currentVersion;
   useEffect(() => {
     if (!detail) return;
@@ -192,7 +215,7 @@ function Review() {
       {evidenceError && <p className="auth-error mt-4" role="alert">{evidenceError} Review the source before taking an approval action.</p>}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">{[["Question paper", evidence?.sourceDocuments.question], ["Answer key", evidence?.sourceDocuments.answerKey]].map(([title, raw]) => {
         const document = raw as Evidence | null;
-        return <div className="rounded-xl border p-3 text-sm" key={String(title)}><h3 className="font-bold">{String(title)}</h3>{document ? <><p>{document.sourceOwner} · {document.provenance}</p><p>Permission: {document.reproductionPermissionStatus.replaceAll("_", " ")}</p><p className="break-words">{document.permissionEvidenceRef}</p><a className="mt-2 inline-block font-semibold text-blue-800 underline" href={`${apiDefault}/admin/question-bank/documents/${document.id}`}>Download source</a></> : <p>No document attached.</p>}</div>;
+        return <div className="rounded-xl border p-3 text-sm" key={String(title)}><h3 className="font-bold">{String(title)}</h3>{document ? <><p>{document.sourceOwner} · {document.provenance}</p><p>Permission: {document.reproductionPermissionStatus.replaceAll("_", " ")}</p><p className="break-words">{document.permissionEvidenceRef}</p><a className="mt-2 inline-block font-semibold text-blue-800 underline" href={`${apiDefault}/admin/question-bank/documents/${document.id}`}>Download source</a><details className="mt-3 border-t pt-3"><summary className="cursor-pointer font-semibold text-blue-800">Edit source evidence</summary><form className="mt-3 grid gap-3" onSubmit={event => void saveSourceEvidence(event, document.id)}><label className="font-semibold">Provenance<Input name="provenance" defaultValue={document.provenance ?? ""} maxLength={2000} required /></label><label className="font-semibold">Source owner<Input name="sourceOwner" defaultValue={document.sourceOwner ?? ""} maxLength={500} required /></label><label className="font-semibold">Reproduction permission<select className="mt-1 block w-full rounded-md border p-2" defaultValue={document.reproductionPermissionStatus} name="reproductionPermissionStatus"><option value="UNKNOWN">Not yet confirmed</option><option value="CONFIRMED">Confirmed</option><option value="NOT_GRANTED">Not granted</option></select></label><label className="font-semibold">Permission evidence reference<Input name="permissionEvidenceRef" defaultValue={document.permissionEvidenceRef ?? ""} maxLength={500} /></label><div><Button disabled={busy}>Save source evidence</Button></div></form></details></> : <p>No document attached.</p>}</div>;
       })}</div>
       <form className="mt-5 grid gap-3" key={detail.id} onSubmit={event => {
         event.preventDefault();
