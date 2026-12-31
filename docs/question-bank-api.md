@@ -163,7 +163,7 @@ Content-Type: application/json
 {}
 ```
 
-An approval response is based on server-side role/session data; clients cannot submit reviewer identity, approval state or verification timestamp. Validation requires all four options with preserved original order, an official answer for active content, a valid paper scoring policy, source page/answer-key references and documented reproduction permission. English and Malayalam fields are retained. Every active question must have mappings for configured booklets. Unresolved records and deleted source questions may be retained for review history but cannot be published. Optional absent explanations are represented as unavailable.
+An approval response is based on server-side role/session data; clients cannot submit reviewer identity, approval state or verification timestamp. Validation requires all four options with preserved original order, an official answer for active content, a valid paper scoring policy, source page/answer-key references and documented reproduction permission. English and Malayalam fields are retained. Every active question must have mappings for configured booklets. Unresolved records are retained for review history and cannot be published. Officially deleted questions retain their disposition and can advance only when their source evidence passes validation; they must not carry a correct answer. Optional absent explanations are represented as unavailable.
 
 Publish an approved question:
 
@@ -180,6 +180,8 @@ Content-Type: application/json
 The paper publish body uses the same `accessTier` field. Publishing is transactional and uses conditional state updates to prevent duplicate concurrent publication. Published `QuestionVersion` content remains immutable. Withdrawal prevents the parent question from appearing in new previews while retaining the historical published version and audit trail. Public sample responses are `Cache-Control: private, no-store` and omit correct answers. Premium delivery requires a customer entitlement system that is outside this stage; the public sample endpoint therefore returns only free samples. Do not treat admin previews as customer payloads.
 
 Typical responses: `200` for successful review/publish operations, `400` for malformed input, `401` without a valid session, `403` for role/MFA/CSRF denial, `404` for inaccessible/missing records, `409` for invalid transitions, self-approval or concurrent state conflicts, and `422` when required content or evidence is incomplete. Bulk endpoints return an independent success/error result for every requested id.
+
+For paper-level operation, `GET /admin/question-bank/review/papers?page=1&search=CODE` returns paginated paper summaries with lifecycle, official-deletion and unresolved counts. `POST /admin/question-bank/papers/:id/review-action` accepts `{ "action": "validate" | "submit" | "approve" | "publish", "accessTier"?: "PREMIUM" | "FREE_SAMPLE" }` and returns per-question results. `POST /admin/question-bank/papers/:id/review-action-stream` accepts the same body and emits newline-delimited JSON `start`, `result` and `complete` events. Treat a stream closed before `complete` as indeterminate: refresh the paper before retrying because some transitions may already be committed. Each action retains session, MFA, CSRF, independent-approval and audit checks. See the [operator workflow](premium-ui-workflow.md#bulk-approval-and-publication).
 
 ## Stage 4 error reports and corrections
 

@@ -1,14 +1,12 @@
-"use client";
-
 import Link from "next/link";
 
 export default function SiteFooter() {
-  return <footer className="site-footer premium-footer mt-auto border-t border-blue-100 bg-white px-4 py-8 text-center text-sm text-slate-600">
-    <p className="font-semibold text-slate-800">Departmental Exam Preparation Platform</p>
-    <p className="mx-auto mt-2 max-w-2xl leading-6">Independent platform. Not affiliated with, endorsed by, or operated by any government examination authority.</p>
-    <nav aria-label="Footer navigation" className="site-footer__links mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2">
-      <Link className="font-medium text-blue-800 hover:underline" href="/about">About</Link><Link className="font-medium text-blue-800 hover:underline" href="/privacy">Privacy</Link><Link className="font-medium text-blue-800 hover:underline" href="/terms">Terms</Link><Link className="font-medium text-blue-800 hover:underline" href="/refund-policy">Refund policy</Link><Link className="font-medium text-blue-800 hover:underline" href="/cancellation-policy">Cancellation policy</Link><Link className="font-medium text-blue-800 hover:underline" href="/support">Contact &amp; support</Link>
-    </nav>
-    <Link className="mt-4 inline-block text-xs text-slate-600 underline" href="/admin/sign-in">Administrator sign-in</Link>
+  return <footer className="site-footer premium-footer mt-auto">
+    <div className="site-footer__grid">
+      <div className="site-footer__about"><p className="font-semibold">Departmental Exam Preparation Platform</p><p>Independent preparation for departmental examinations. Follow your examination, practise by paper and revisit your results.</p><p className="site-footer__disclaimer">Not affiliated with, endorsed by, or operated by any government examination authority.</p></div>
+      <nav aria-label="Explore the platform"><h2>Explore</h2><Link href="/examinations">Examinations</Link><Link href="/subscriptions">Plans and pricing</Link><Link href="/about">About the platform</Link><Link href="/support">Contact and support</Link></nav>
+      <nav aria-label="Account links"><h2>Account</h2><Link href="/login">Sign in</Link><Link href="/register">Create an account</Link><Link href="/forgot-password">Reset password</Link><Link href="/admin/sign-in">Administrator sign-in</Link></nav>
+      <nav aria-label="Policies"><h2>Policies</h2><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/refund-policy">Refund policy</Link><Link href="/cancellation-policy">Cancellation policy</Link></nav>
+    </div>
   </footer>;
 }

@@ -7,19 +7,20 @@ export const metadata: Metadata = {
 };
 
 export default function AboutPage() {
-  return (
-    <main className="flex-1 bg-slate-50 px-6 py-16 text-slate-900">
-      <div className="mx-auto max-w-3xl">
-        <Link className="text-sm font-medium text-blue-700 hover:underline" href="/">Back to home</Link>
-        <h1 className="mt-8 text-4xl font-semibold tracking-tight">About the platform</h1>
-        <p className="mt-6 text-lg leading-8 text-slate-600">Departmental Exam Preparation Platform is an independent study service for departmental examinations.</p>
-        <section className="mt-10 space-y-3">
-          <h2 className="text-xl font-semibold">How we describe content</h2>
-          <p className="leading-7 text-slate-600">Original practice questions are created for preparation and are based on previous-year examination patterns. They are not presented as official past questions.</p>
-          <p className="leading-7 text-slate-600">Reproduced previous-year papers are identified separately. Their source references and permission records are retained in the content management system, and publication requires confirmed reproduction rights.</p>
-        </section>
-        <p className="mt-10 rounded-lg border border-slate-200 bg-white p-5 leading-7 text-slate-700">This platform is not affiliated with, endorsed by, or operated by any government examination authority.</p>
+  return <main className="about-folio flex-1">
+    <section className="about-folio__hero"><div>
+      <p className="about-folio__label">About the platform</p>
+      <h1>Preparation deserves a clear path.</h1>
+      <p>Departmental Exam Preparation Platform is an independent study service for departmental examinations. It brings examination navigation, focused practice and progress review into one place.</p>
+      <Link className="premium-button premium-button--light" href="/examinations">Browse examinations</Link>
+    </div></section>
+    <section className="about-folio__body" aria-labelledby="approach-title">
+      <div><p className="about-folio__label">Our approach</p><h2 id="approach-title">Know what you are studying.</h2></div>
+      <div className="about-folio__content">
+        <p>Original practice questions are created for preparation based on previous-year examination patterns. They are identified as practice content, not official past questions.</p>
+        <p>Reproduced previous-year papers are identified separately. Their source references and permission records are retained in the content management system. Publication requires confirmed reproduction rights and independent review.</p>
+        <div className="about-folio__note">This platform is not affiliated with, endorsed by, or operated by any government examination authority.</div>
       </div>
-    </main>
-  );
+    </section>
+  </main>;
 }

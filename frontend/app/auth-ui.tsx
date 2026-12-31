@@ -5,6 +5,11 @@ import { useId, useState, type ComponentProps, type ReactNode } from "react";
 export function AuthCard({ title, description, children, administrator = false }: { title: string; description?: string; children: ReactNode; administrator?: boolean }) {
   return (
     <main className={administrator ? "auth-stage auth-stage--administrator" : "auth-stage"}>
+      {!administrator && <aside className="auth-stage__intro" aria-label="About the study platform">
+        <p>Departmental Exam Preparation Platform</p>
+        <h2>Make room for a better study routine.</h2>
+        <div className="auth-stage__steps"><span>Choose your examination</span><span>Practise at your pace</span><span>Return to what needs work</span></div>
+      </aside>}
       <section className="auth-card">
         <h1>{title}</h1>
         {description && <p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>}

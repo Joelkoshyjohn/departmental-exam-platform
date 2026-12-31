@@ -8,6 +8,8 @@ Use the reusable [departmental UI design skill](.agents/skills/departmental-ui-d
 
 Administrators can select multiple papers in **Review & publishing**, validate, submit, independently approve and publish approved questions with per-question success/failure/skipped results. See the [bulk workflow and verification guide](docs/premium-ui-workflow.md) for exact steps, API additions and partial-publication behavior. Real imported drafts must never be published during testing.
 
+The current interface follows a [study folio design direction](docs/design-direction.md): a prominent public introduction, a catalog explorer backed by real examination relationships, focused student workspaces and compact administrator review. See the [redesign screenshot index](docs/screenshots/premium-redesign/README.md) for desktop and mobile comparisons and the [current verification record](docs/premium-redesign-verification.md) for test evidence and limitations.
+
 Verified on 2026-12-31 after SSH-tunnel recovery: 54 backend unit tests; all 15 integration checks verified (14 passed in the full run, then the initially unavailable ClamAV check passed with all 3 scanner tests on rerun); 11 fixture/live-plan/visual browser checks and the isolated authenticated browser journey passed. Frontend lint, both production builds and both dependency audits passed (zero vulnerabilities); all 18 migrations are current. All 700 KSR questions and versions remain DRAFT, with no real publication or price changes. Confirmed disposable schemas were cleaned up. See the [verification record and remaining limitations](docs/premium-ui-verification.md) and [desktop/mobile evidence](docs/screenshots/premium-refresh/README.md).
 
 ## Public branding and content policy

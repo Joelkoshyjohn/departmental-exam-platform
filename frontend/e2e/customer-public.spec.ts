@@ -6,11 +6,19 @@ test("landing page is responsive, independently branded and keyboard accessible"
   await page.route("http://127.0.0.1:3100/public/subscriptions/plans", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id: "plan-fixture", package: { id: "package-fixture", code: "MOP", name: "MOP access" }, regularPricePaise: 12900, offerPricePaise: 9900, offerAvailable: true, accessDurationDays: 60, trialAvailable: true, trialDurationHours: 24, billingMethods: ["ONE_TIME"], categories: [], exams: [] }]) }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Make every study session count." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Know your paper. Own your progress." })).toBeVisible();
   await expect(page.getByText(/Not affiliated with, endorsed by, or operated by any government examination authority/i)).toBeVisible();
   await expect(page.getByText(/Kerala PSC/i)).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Browse examination categories" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start with the examination you are preparing for." })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Manual of Office Procedure/ }).first()).toHaveAttribute("href", "/examinations/exam-fixture");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const selector of [".premium-hero__title", ".premium-hero__copy", ".premium-hero__actions a"]) {
+      expect(await page.locator(selector).first().evaluate(element => element.getBoundingClientRect().right <= innerWidth + 1), `${selector} must fit at ${width}px`).toBe(true);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
 
   const menu = page.getByRole("button", { name: "Menu" });
   await menu.click();

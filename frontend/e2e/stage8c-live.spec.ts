@@ -1,6 +1,6 @@
 import { expect as playwrightExpect, test, type Page } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -20,7 +20,9 @@ async function capture(page: Page, name: string) {
     await page.setViewportSize(size);
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: resolve(`test-results/journeys/${name}-${device}.png`), fullPage: true, animations: "disabled", caret: "initial" });
+    const path = resolve(`../docs/screenshots/premium-redesign/after/${name}-${device}.png`);
+    await mkdir(dirname(path), { recursive: true });
+    await page.screenshot({ path, fullPage: true, animations: "disabled", caret: "initial" });
   }
   await page.setViewportSize(viewport);
 }
@@ -118,7 +120,7 @@ test("administrator publication and unverified customer learning in a disposable
     };
     const category = await db.examCategory.findUniqueOrThrow({ where: { code: "MOP" } });
     expect((await browserRequest(editor, prefix + "/exams", { code: "BLOCKED", name: "Blocked", categoryId: category.id }, "POST", false)).status).toBe(403);
-    await editor.getByRole("link", { name: "Examinations", exact: true }).last().click();
+    await editor.getByRole("navigation", { name: "Administrator navigation" }).getByRole("link", { name: "Examinations", exact: true }).click();
     await expect(editor.getByRole("heading", { name: "Examination management" })).toBeVisible();
     await editor.getByLabel("Category", { exact: true }).selectOption(category.id);
     await editor.getByPlaceholder("Unique code").fill("MOP-BROWSER");
@@ -259,6 +261,7 @@ test("administrator publication and unverified customer learning in a disposable
       } else {
         await reviewer.goto(web + "/admin/review");
         await reviewer.getByLabel("Select all papers", { exact: false }).check();
+        await expect(reviewer.getByRole("button", { name: "Review details" }).first()).toBeVisible();
         await capture(reviewer, "admin-review");
         await reviewer.getByRole("button", { name: "Approve independently", exact: true }).click();
         await reviewer.getByRole("button", { name: "Confirm approve" }).click();
@@ -281,7 +284,7 @@ test("administrator publication and unverified customer learning in a disposable
     await editor.getByLabel("Authenticator code").fill(await generate({ secret: enrollment.secret }));
     await editor.getByRole("button", { name: "Verify and continue" }).click();
     await expect(editor.getByRole("heading", { name: "Administrator overview" })).toBeVisible();
-    await editor.getByRole("link", { name: "Question bank", exact: true }).last().click();
+    await editor.getByRole("navigation", { name: "Administrator navigation" }).getByRole("link", { name: "Question bank", exact: true }).click();
     await expect(editor.getByRole("heading", { name: "Question bank", exact: false }).first()).toBeVisible();
     await capture(editor, "admin-question-bank");
     await editor.goto(web + "/admin/subscriptions");
@@ -295,7 +298,7 @@ test("administrator publication and unverified customer learning in a disposable
     const password = randomBytes(6).toString("base64url");
     expect(password).toHaveLength(8);
     await customer.goto(web);
-    await expect(customer.getByRole("heading", { name: "Make every study session count." })).toBeVisible();
+    await expect(customer.getByRole("heading", { name: "Know your paper. Own your progress." })).toBeVisible();
     await expect(customer.getByRole("heading", { name: /Account Test Higher/i })).toBeVisible();
     for (const width of [360, 390, 768, 1024, 1440]) {
       await customer.setViewportSize({ width, height: 900 });
@@ -341,7 +344,8 @@ test("administrator publication and unverified customer learning in a disposable
     await expect(customer.getByRole("heading", { name: "Account Test workspace" })).toBeVisible();
     await capture(customer, "account-test");
     await customer.getByRole("link", { name: "Open Kerala Service Rules workspace" }).click();
-    await expect(customer.getByRole("heading", { name: "Kerala Service Rules" })).toBeVisible();
+    await expect(customer).toHaveURL(/\/examinations\/workspaces\/KSR$/);
+    await expect(customer.getByRole("heading", { name: "Kerala Service Rules", level: 1 })).toBeVisible();
     await capture(customer, "ksr");
     await customer.getByRole("link", { name: "Higher examination", exact: true }).click();
     await expect(customer.getByRole("heading", { name: "KSR Higher", exact: true })).toBeVisible();

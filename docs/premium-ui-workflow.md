@@ -20,6 +20,7 @@ Actions run one paper at a time and retain completed results. Keep the page open
 
 - `GET /admin/question-bank/review/papers?page=1&search=CODE` returns 50 paper summaries per page, latest-version lifecycle counts, official deletions and unresolved counts. Search matches paper code. The UI loads pages and searches examination/subject/year locally.
 - `POST /admin/question-bank/papers/:id/review-action` accepts `{ "action": "validate" | "submit" | "approve" | "publish", "accessTier"?: "PREMIUM" | "FREE_SAMPLE" }`. Publication requires an explicit tier. Results include question number, success/failure/skipped status, reason and totals. Existing session, verified-email, role, MFA and CSRF guards apply. Successful lifecycle transitions use existing audited operations.
+- `POST /admin/question-bank/papers/:id/review-action-stream` accepts the same body and emits newline-delimited JSON events: `start`, per-question `result`, and `complete`. The interface only marks a paper finished after `complete` arrives. If the connection ends without it, refresh the paper status before retrying; the server may have committed some question transitions. The stream reuses the same guarded, audited lifecycle operations.
 
 ## Verification safety
 
@@ -43,4 +44,6 @@ $env:DEP_STAGE8C_SCREENSHOTS = 'true'
 npm run test:e2e -- e2e/stage8c-live.spec.ts
 ```
 
-Journey captures are written to `frontend/test-results/journeys`. Never publish MFA enrollment QR codes, secrets, recovery codes or private source documents in screenshots.
+Journey captures are written to `docs/screenshots/premium-redesign/after`. Never publish MFA enrollment QR codes, secrets, recovery codes or private source documents in screenshots.
+
+For public-page captures from a running frontend at `http://localhost:3000`, run `node scripts/capture-public.cjs` from `frontend`. Set `DEP_CAPTURE_URL` for a different frontend origin; it must match the backend's configured web origin when live API requests are needed. Set `DEP_CAPTURE_ONLY=home-public` (or another page name in the script) to capture one page at both sizes.

@@ -14,18 +14,18 @@ export default function Home() {
     <section className="premium-hero">
       <div className="premium-hero__grid">
         <div>
-          <p className="premium-eyebrow"><span aria-hidden="true" className="premium-eyebrow__dot" /> Independent exam preparation</p>
-          <h1 className="premium-hero__title">Make every study session count.</h1>
-          <p className="premium-hero__copy">Prepare with focused practice, timed mock examinations and clear progress tracking. Original practice questions are based on previous-year examination patterns.</p>
+          <p className="premium-eyebrow"><span aria-hidden="true" className="premium-eyebrow__dot" /> Your preparation, in order</p>
+          <h1 className="premium-hero__title">Know your paper.<br />Own your progress.</h1>
+          <p className="premium-hero__copy">Find your examination, practise with purpose, and see what needs another look. Build a preparation routine around published papers and original practice questions.</p>
           <div className="premium-hero__actions"><Link className="premium-button premium-button--light" href="/register">Create your account <ArrowIcon /></Link><Link className="premium-button premium-button--outline" href="/examinations">Explore examinations</Link></div>
-          <div className="premium-hero__trust"><span><CheckIcon /> Private progress</span><span><CheckIcon /> No automatic trial charge</span><span><CheckIcon /> English and Malayalam</span></div>
+          <div className="premium-hero__trust"><span><CheckIcon /> Private progress</span><span><CheckIcon /> English and Malayalam where available</span></div>
         </div>
-        <figure className="premium-study-photo"><Image alt="" fetchPriority="high" fill loading="eager" sizes="(max-width: 850px) 92vw, 46vw" src="/study-desk.webp" /></figure>
+        <div className="folio-hero-art"><figure className="premium-study-photo"><Image alt="Open books and a notebook on a study desk" fetchPriority="high" fill loading="eager" sizes="(max-width: 850px) 92vw, 46vw" src="/study-desk.webp" /></figure><div className="folio-route" aria-label="Study path"><span>Choose an examination</span><span>Find a paper</span><span>Practise and review</span></div></div>
       </div>
     </section>
 
     <section className="premium-section" aria-labelledby="available-exams-heading">
-      <div className="premium-section__heading"><p className="premium-section__eyebrow">Your next step</p><h2 id="available-exams-heading" className="premium-section__title">Browse examination categories</h2><p className="premium-section__copy">Explore the current catalog and open a dedicated study workspace when examinations are available.</p></div>
+      <div className="premium-section__heading"><p className="premium-section__eyebrow">Examination explorer</p><h2 id="available-exams-heading" className="premium-section__title">Start with the examination you are preparing for.</h2><p className="premium-section__copy">Browse the current catalog. Subjects and papers appear as they are published.</p></div>
       <PublicExamCategories />
     </section>
 
@@ -37,7 +37,7 @@ export default function Home() {
     <section className="premium-section" aria-labelledby="plans-heading"><div className="premium-section__heading"><p className="premium-section__eyebrow">Current access options</p><h2 id="plans-heading" className="premium-section__title">Choose a plan that fits your preparation</h2><p className="premium-section__copy">Prices, access duration and available payment methods are loaded from the configured plans.</p></div><PublicPlans variant="landing" /><div className="mt-7 text-center"><Link className="premium-button premium-button--blue" href="/subscriptions">Compare all plans <ArrowIcon /></Link></div></section>
 
     <section className="premium-section premium-section--soft" aria-labelledby="faq-heading"><div className="premium-section__inner"><div className="premium-section__heading"><p className="premium-section__eyebrow">Good to know</p><h2 id="faq-heading" className="premium-section__title">A few questions before you begin</h2></div>
-      <div className="premium-faq-grid"><details className="premium-faq"><summary>Can I try the platform before paying?</summary><p>An eligible customer can activate the available free trial without entering payment details. It does not convert to paid access automatically. Trial duration and availability are shown with each configured plan.</p></details><details className="premium-faq"><summary>Are all past examination papers reproduced here?</summary><p>Original practice content is distinguished from reproduced papers. Reproduced material is published only where its source and reproduction permission are recorded.</p></details><details className="premium-faq"><summary>Can I study in Malayalam?</summary><p>You can choose English or Malayalam for questions where that language content is available.</p></details><details className="premium-faq"><summary>How are mock examination results calculated?</summary><p>After you submit, you receive a score based on the paper?s marking rules.</p></details></div>
+      <div className="premium-faq-grid"><details className="premium-faq"><summary>Can I try the platform before paying?</summary><p>An eligible customer can activate the available free trial without entering payment details. It does not convert to paid access automatically. Trial duration and availability are shown with each configured plan.</p></details><details className="premium-faq"><summary>Are all past examination papers reproduced here?</summary><p>Original practice content is distinguished from reproduced papers. Reproduced material is published only where its source and reproduction permission are recorded.</p></details><details className="premium-faq"><summary>Can I study in Malayalam?</summary><p>You can choose English or Malayalam for questions where that language content is available.</p></details><details className="premium-faq"><summary>How are mock examination results calculated?</summary><p>After you submit, you receive a score based on the paper’s marking rules.</p></details></div>
       <div className="premium-final-cta mt-8"><div><h2>Start with a focused study plan.</h2><p>Create an account to explore the examination catalog and check trial eligibility.</p></div><Link className="premium-button premium-button--blue" href="/register">Get started <ArrowIcon /></Link></div>
     </div></section>
   </main>;

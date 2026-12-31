@@ -56,3 +56,24 @@ test("plans retry a failed request and use regular price when an offer is inacti
   await expect(page.getByText("₹129", { exact: true })).toBeVisible();
   await expect(page.getByText("₹99", { exact: true })).toHaveCount(0);
 });
+
+test("review details remain available when source comparison fails", async ({ page }) => {
+  await page.route("http://127.0.0.1:3100/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    if (path === "/auth/me" || path === "/admin/profile") return json({ user: { id: "reviewer", name: "Reviewer", role: "ADMIN", emailVerifiedAt: "2026-01-01" } });
+    if (path === "/admin/question-bank/review/papers") return json({ total: 0, items: [] });
+    if (path === "/admin/question-bank/review/queue") return json({ total: 1, items: [{ id: "question-test", originalQuestionNumber: "4", paper: { paperCode: "TEST-PAPER" } }] });
+    if (path === "/admin/question-bank/questions/question-test/review") return json({ id: "question-test", originalQuestionNumber: "4", currentVersion: { lifecycle: "PENDING_REVIEW", questionText: "Synthetic question", options: [], correctOptionKey: "A", sourcePage: 1, officialAnswerKeyPage: 1 } });
+    if (path === "/admin/question-bank/questions/question-test/source-comparison") return json({ message: "Source unavailable" }, 503);
+    return route.continue();
+  });
+  await page.goto("/admin/review");
+  await page.getByRole("button", { name: "Review details" }).click();
+  await expect(page.getByRole("heading", { name: "Question 4" })).toBeVisible();
+  await expect(page.getByText("Synthetic question")).toBeVisible();
+  await expect(page.getByText(/Source comparison could not be loaded/)).toBeVisible();
+  await page.getByRole("combobox", { name: "Action" }).selectOption("approve");
+  await page.getByRole("button", { name: "Save review action" }).click();
+  await expect(page.getByText(/Load the source comparison before approving/)).toBeVisible();
+});

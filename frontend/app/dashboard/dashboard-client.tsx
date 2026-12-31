@@ -85,8 +85,8 @@ export default function DashboardClient() {
       <div className="mt-6 grid gap-5 xl:grid-cols-[1.25fr_1fr]">
         <div className="space-y-5">
           <section className="study-panel">
-            <h2>Continue studying</h2>
-            {data.open.length ? <ul className="mt-3 divide-y divide-blue-100">{data.open.map(item => <li className="py-3" key={item.id}><Link className="font-semibold text-blue-800 underline" href={`/attempts/${item.id}`}>Resume {item.mode === "MOCK" ? "mock examination" : "practice"}</Link>{examName(item.examId) && <p className="mt-1 text-sm text-slate-600">{examName(item.examId)}</p>}</li>)}</ul> : <p className="mt-3 text-sm text-slate-600">{data.exams.length ? "Start your first practice session." : "Study workspaces will appear when examinations are added. You can browse the available packages below."}</p>}
+            <h2>{data.open.length ? "Continue studying" : "Your first study session"}</h2>
+            {data.open.length ? <ul className="mt-3 divide-y divide-blue-100">{data.open.map(item => <li className="py-3" key={item.id}><Link className="font-semibold text-blue-800 underline" href={`/attempts/${item.id}`}>Resume {item.mode === "MOCK" ? "mock examination" : "practice"}</Link>{examName(item.examId) && <p className="mt-1 text-sm text-slate-600">{examName(item.examId)}</p>}</li>)}</ul> : <div className="dashboard-first-session"><p>{data.exams.length ? "Choose an examination below. Its workspace will show the papers and practice modes currently available to you." : "Study workspaces will appear when examinations are added. You can browse the available packages below."}</p>{data.exams.length > 0 && <div className="dashboard-exam-choices">{data.exams.slice(0, 3).map(exam => <Link href={`/examinations/${exam.id}`} key={exam.id}>{exam.name}<span aria-hidden="true">→</span></Link>)}</div>}</div>}
             <div className="mt-4 flex flex-wrap gap-3 text-sm font-semibold text-blue-800">
               <Link className="underline" href="/examinations?view=practice">Find practice</Link>
               <Link className="underline" href="/revision/mistakes">Review mistakes</Link>

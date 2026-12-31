@@ -131,6 +131,7 @@ function Review() {
   const [message, setMessage] = useState("");
   const [detail, setDetail] = useState<ReviewDetail | null>(null);
   const [evidence, setEvidence] = useState<Comparison | null>(null);
+  const [evidenceError, setEvidenceError] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try { setRows(await request<PageData>(`/admin/question-bank/review/queue?page=${page}&pageSize=20&search=${encodeURIComponent(search)}${importedDrafts ? "&stage=imported-drafts" : ""}`)); }
@@ -141,13 +142,12 @@ function Review() {
     return () => window.clearTimeout(timer);
   }, [load]);
   async function inspect(id: string) {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setEvidenceError(""); setDetail(null); setEvidence(null);
     try {
-      const [question, comparison] = await Promise.all([
-        request<ReviewDetail>(`/admin/question-bank/questions/${id}/review`),
-        request<Comparison>(`/admin/question-bank/questions/${id}/source-comparison`),
-      ]);
-      setDetail(question); setEvidence(comparison);
+      const question = await request<ReviewDetail>(`/admin/question-bank/questions/${id}/review`);
+      setDetail(question);
+      try { setEvidence(await request<Comparison>(`/admin/question-bank/questions/${id}/source-comparison`)); }
+      catch (reason) { setEvidenceError(`Source comparison could not be loaded: ${(reason as Error).message}`); }
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
@@ -182,14 +182,15 @@ function Review() {
       <ul className="mt-3 divide-y divide-blue-100">{rows?.items.map(row => <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={String(row.id)}><span>{(row.paper as { paperCode?: string } | undefined)?.paperCode} · Question {String(row.originalQuestionNumber)}</span><Button disabled={busy} onClick={() => void inspect(String(row.id))}>Review details</Button></li>)}</ul>
       {!!rows && rows.total > 20 && <nav aria-label="Review queue pages" className="mt-3 flex items-center justify-between gap-3 text-sm"><Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><span>Page {page} of {Math.ceil(rows.total / 20)}</span><Button disabled={page * 20 >= rows.total} onClick={() => setPage(page + 1)}>Next</Button></nav>}
     </Panel>
-    {detail && version && evidence && <div id="review-detail" className="review-detail" tabIndex={-1}><Panel title={`Question ${detail.originalQuestionNumber}`}>
+    {detail && version && <div id="review-detail" className="review-detail" tabIndex={-1}><Panel title={`Question ${detail.originalQuestionNumber}`}>
       <p className="text-sm font-semibold text-blue-900">{version.lifecycle.replaceAll("_", " ")}</p>
       <p className="mt-3 whitespace-pre-wrap font-bold">{version.questionText}</p>
       {version.questionTextMl && <p className="mt-2 whitespace-pre-wrap" lang="ml">{version.questionTextMl}</p>}
       <ol className="mt-3 space-y-1 text-sm">{version.options.map(option => <li className="break-words rounded-lg bg-slate-50 px-3 py-2" key={option.id}><strong>{option.optionKey}</strong> {option.optionText}{option.optionTextMl && <span className="ml-2" lang="ml">{option.optionTextMl}</span>}</li>)}</ol>
       <p className="mt-3 text-sm">Official answer: <strong>{version.correctOptionKey ?? "Unavailable"}</strong>. Source page {version.sourcePage ?? "unavailable"}. Answer-key page {version.officialAnswerKeyPage ?? "unavailable"}.</p>
       {version.unresolvedReason && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{version.unresolvedReason}</p>}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">{[["Question paper", evidence.sourceDocuments.question], ["Answer key", evidence.sourceDocuments.answerKey]].map(([title, raw]) => {
+      {evidenceError && <p className="auth-error mt-4" role="alert">{evidenceError} Review the source before taking an approval action.</p>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">{[["Question paper", evidence?.sourceDocuments.question], ["Answer key", evidence?.sourceDocuments.answerKey]].map(([title, raw]) => {
         const document = raw as Evidence | null;
         return <div className="rounded-xl border p-3 text-sm" key={String(title)}><h3 className="font-bold">{String(title)}</h3>{document ? <><p>{document.sourceOwner} · {document.provenance}</p><p>Permission: {document.reproductionPermissionStatus.replaceAll("_", " ")}</p><p className="break-words">{document.permissionEvidenceRef}</p><a className="mt-2 inline-block font-semibold text-blue-800 underline" href={`${apiDefault}/admin/question-bank/documents/${document.id}`}>Download source</a></> : <p>No document attached.</p>}</div>;
       })}</div>
@@ -198,6 +199,7 @@ function Review() {
         const form = new FormData(event.currentTarget);
         const action = String(form.get("action"));
         const comment = String(form.get("comment")).trim();
+        if (["approve", "publish"].includes(action) && !evidence) { setError("Load the source comparison before approving or publishing this question."); return; }
         if (["reject", "comments"].includes(action) && !comment) { setError("Enter a review note or rejection reason."); return; }
         if (action === "publish" && !window.confirm("Publish this approved version?")) return;
         void act(action, action === "publish" ? { accessTier: form.get("tier") } : action === "reject" ? { reason: comment } : comment ? { comment } : {});
