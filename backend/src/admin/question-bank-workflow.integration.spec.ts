@@ -32,6 +32,13 @@ test("review workflow enforces admin authorization, distinct approver, evidence 
     const headers = (actor: { session: string; csrf: string }) => ({ Origin: configuredWebOrigin(), Cookie: `${sessionCookieName()}=${actor.session}; ${csrfCookieName()}=${actor.csrf}`, "X-CSRF-Token": actor.csrf, "Content-Type": "application/json" });
     const [authorAuth, reviewerAuth, lowRoleAuth] = await Promise.all([session(prisma, author.id), session(prisma, reviewer.id), session(prisma, roleReviewer.id)]);
     assert.equal((await fetch(`${base}/review/queue`)).status, 401);
+    assert.equal((await fetch(`${base}/review/papers`)).status, 401);
+    assert.equal((await fetch(`${base}/review/papers`, { headers: headers(lowRoleAuth) })).status, 403);
+    const actionUrl = `${base}/papers/${paper.id}/review-action`;
+    assert.equal((await fetch(actionUrl, { method: "POST", headers: { ...headers(authorAuth), "X-CSRF-Token": "invalid" }, body: JSON.stringify({ action: "validate" }) })).status, 403);
+    assert.equal((await fetch(actionUrl, { method: "POST", headers: headers(authorAuth), body: JSON.stringify({ action: "publish" }) })).status, 400);
+    const summary = await fetch(`${base}/review/papers?search=REVIEW-1`, { headers: headers(authorAuth) }).then(r => r.json()) as { items: { total: number; draft: number }[] };
+    assert.equal(summary.items[0].total, 1); assert.equal(summary.items[0].draft, 1);
     assert.equal((await fetch(`${base}/review/queue`, { headers: headers(lowRoleAuth) })).status, 403);
     assert.equal((await fetch(`${base}/documents/${paperSource.id}`, { headers: headers(lowRoleAuth) })).status, 403);
 
@@ -41,7 +48,10 @@ test("review workflow enforces admin authorization, distinct approver, evidence 
     assert.equal(evidence.status, 200);
     const bulkValidation = await fetch(`${base}/review/bulk/validate`, { method: "POST", headers: headers(authorAuth), body: JSON.stringify({ questionIds: [question.id, randomUUID()] }) }).then((r) => r.json()) as { results: Array<{ eligible: boolean }> };
     assert.deepEqual(bulkValidation.results.map((item) => item.eligible), [true, false]);
-    assert.equal((await fetch(`${base}/questions/${question.id}/submit-review`, { method: "POST", headers: headers(authorAuth) })).status, 201);
+    const submitted = await fetch(actionUrl, { method: "POST", headers: headers(authorAuth), body: JSON.stringify({ action: "submit" }) }).then(r => r.json()) as { success: number };
+    assert.equal(submitted.success, 1);
+    const selfApproval = await fetch(actionUrl, { method: "POST", headers: headers(authorAuth), body: JSON.stringify({ action: "approve" }) }).then(r => r.json()) as { success: number; failed: number };
+    assert.equal(selfApproval.success, 0); assert.equal(selfApproval.failed, 1);
     const queue = await fetch(`${base}/review/queue?paperId=${paper.id}`, { headers: headers(reviewerAuth) }).then((r) => r.json()) as { total: number };
     assert.equal(queue.total, 1);
     const sourceComparison = await fetch(`${base}/questions/${question.id}/source-comparison`, { headers: headers(reviewerAuth) }).then((r) => r.json()) as { sourceDocuments: { question: { id: string }; answerKey: { id: string } } };

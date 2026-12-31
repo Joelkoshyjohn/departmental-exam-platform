@@ -221,8 +221,14 @@ test("administrator publication and unverified customer learning in a disposable
       });
       const id = draft.id ?? draft.question?.id;
       if (index !== 0) {
-        await write(editor, `/questions/${id}/validate`, {});
-        await write(editor, `/questions/${id}/submit-review`, {});
+        await editor.goto(web + "/admin/review");
+        await editor.getByLabel("Select all papers", { exact: false }).check();
+        await editor.getByRole("button", { name: "Validate", exact: true }).click();
+        await editor.getByRole("button", { name: "Confirm validate" }).click();
+        await expect(editor.getByText(/Finished: 2 of 2 papers/)).toBeVisible();
+        await editor.getByRole("button", { name: "Submit for approval", exact: true }).click();
+        await editor.getByRole("button", { name: "Confirm submit" }).click();
+        await expect(editor.getByText(/Finished: 2 of 2 papers/)).toBeVisible();
       }
       expect((await browserRequest(editor, prefix + `/questions/${id}/approve`, {})).status).toBe(409);
       if (index === 0) {
@@ -251,8 +257,18 @@ test("administrator publication and unverified customer learning in a disposable
         expect(published.status(), published.ok() ? undefined : (await published.json()).message).toBe(201);
         await expect(reviewer.getByText("PUBLISHED", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
       } else {
-        await write(reviewer, `/questions/${id}/approve`, { comment: "Checked the isolated test fixture." });
-        await write(editor, `/questions/${id}/publish`, { accessTier: tier });
+        await reviewer.goto(web + "/admin/review");
+        await reviewer.getByLabel("Select all papers", { exact: false }).check();
+        await capture(reviewer, "admin-review");
+        await reviewer.getByRole("button", { name: "Approve independently", exact: true }).click();
+        await reviewer.getByRole("button", { name: "Confirm approve" }).click();
+        await expect(reviewer.getByText(/Finished: 2 of 2 papers/)).toBeVisible();
+        await expect(reviewer.getByText("1 succeeded · 0 failed · 1 skipped")).toBeVisible();
+        await reviewer.getByRole("button", { name: "Publish approved questions", exact: true }).click();
+        await reviewer.getByLabel("Publication access").selectOption(tier);
+        await reviewer.getByRole("button", { name: "Confirm publication" }).click();
+        await expect(reviewer.getByText(/Finished: 2 of 2 papers/)).toBeVisible();
+        expect((await db.questionVersion.findFirstOrThrow({ where: { questionId: id } })).lifecycle).toBe("PUBLISHED");
       }
     }
     console.log("Live journey: independent approval and publication passed");

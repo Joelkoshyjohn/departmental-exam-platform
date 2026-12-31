@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useSyncExternalStore, useState, type ReactNode } from "react";
 
 const links = [
@@ -16,7 +16,7 @@ const links = [
 export default function StudyLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [expanded, setExpanded] = useState(false);
-  const showMenu = ["/dashboard", "/account", "/results", "/revision", "/examinations/"].some(path =>
+  const showMenu = ["/dashboard", "/account", "/results", "/revision", "/examinations"].some(path =>
     pathname === path || pathname.startsWith(path.endsWith("/") ? path : `${path}/`),
   );
   if (!showMenu) return children;
@@ -40,10 +40,11 @@ function subscribeHash(listener: () => void) {
 }
 
 function StudyNavigation({ expanded, close, pathname }: { expanded: boolean; close: () => void; pathname: string }) {
+  const view = useSearchParams().get("view");
   const hash = useSyncExternalStore(subscribeHash, () => location.hash, () => "");
   const active = pathname === "/dashboard" && hash === "#my-examinations"
     ? pathname + hash
-    : pathname.startsWith("/results/") ? "/results" : pathname;
+    : pathname === "/examinations" && view ? `${pathname}?view=${view}` : pathname.startsWith("/results/") ? "/results" : pathname;
   return <nav aria-label="Study navigation" className={expanded ? "workspace-links is-open" : "workspace-links"} id="study-navigation"
     onKeyDown={event => { if (event.key === "Escape" && expanded) close(); }}>
     {links.map(([label, href]) => href === "/dashboard#my-examinations" && pathname === "/dashboard"

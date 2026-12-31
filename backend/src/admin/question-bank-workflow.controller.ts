@@ -7,7 +7,7 @@ import { RolesGuard } from "../auth/roles.guard";
 import { SessionGuard } from "../auth/session.guard";
 import { AdminMfaGuard } from "./admin-mfa.guard";
 import { VerifiedEmailGuard } from "./verified-email.guard";
-import { ApproveQuestionDto, BulkQuestionIdsDto, PaperPreviewQueryDto, PublishQuestionDto, RejectQuestionDto, ReviewCommentDto, WithdrawDto } from "./question-bank-workflow.dto";
+import { ApproveQuestionDto, BulkQuestionIdsDto, PaperPreviewQueryDto, PaperReviewActionDto, PublishQuestionDto, RejectQuestionDto, ReviewCommentDto, WithdrawDto } from "./question-bank-workflow.dto";
 import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
 
 @Controller("admin/question-bank")
@@ -15,6 +15,13 @@ import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
 @Roles(Role.ADMIN, Role.SUPER_ADMIN)
 export class QuestionBankWorkflowController {
   constructor(private readonly workflow: QuestionBankWorkflowService) {}
+
+  @Get("review/papers") papers(@Query("page") page?: string, @Query("search") search?: string) {
+    return this.workflow.reviewPapers(integer(page, 1, 100_000), search);
+  }
+  @Post("papers/:id/review-action") paperAction(@Param("id", ParseUUIDPipe) id: string, @Body() body: PaperReviewActionDto, @Req() req: AuthenticatedRequest) {
+    return this.workflow.paperReviewAction(id, body, req.auth!.user);
+  }
 
   @Get("review/queue") queue(@Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("search") search?: string, @Query("paperId") paperId?: string, @Query("stage") stage?: string) {
     if (paperId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(paperId)) throw new BadRequestException("paperId must be a UUID");

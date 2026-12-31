@@ -5,6 +5,7 @@ import SiteFooter from "./site-footer";
 import { LanguageProvider } from "./language-provider";
 import StudyLayout from "./study-layout";
 import "./globals.css";
+import "./design-system.css";
 import { Manrope, Noto_Sans_Malayalam } from "next/font/google";
 
 const premiumLatin = Manrope({ subsets: ["latin"], display: "swap", variable: "--font-premium-latin" });

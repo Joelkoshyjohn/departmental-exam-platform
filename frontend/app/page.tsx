@@ -15,7 +15,7 @@ export default function Home() {
       <div className="premium-hero__grid">
         <div>
           <p className="premium-eyebrow"><span aria-hidden="true" className="premium-eyebrow__dot" /> Independent exam preparation</p>
-          <h1 className="premium-hero__title">Make every study session <em>count.</em></h1>
+          <h1 className="premium-hero__title">Make every study session count.</h1>
           <p className="premium-hero__copy">Prepare with focused practice, timed mock examinations and clear progress tracking. Original practice questions are based on previous-year examination patterns.</p>
           <div className="premium-hero__actions"><Link className="premium-button premium-button--light" href="/register">Create your account <ArrowIcon /></Link><Link className="premium-button premium-button--outline" href="/examinations">Explore examinations</Link></div>
           <div className="premium-hero__trust"><span><CheckIcon /> Private progress</span><span><CheckIcon /> No automatic trial charge</span><span><CheckIcon /> English and Malayalam</span></div>

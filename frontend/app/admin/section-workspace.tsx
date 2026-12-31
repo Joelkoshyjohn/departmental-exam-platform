@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import SubscriptionAdmin from "./subscriptions-admin";
 import ImportWorkspace from "./import-workspace";
+import PaperReview from "./paper-review";
 
 type PageData = { items: Record<string, unknown>[]; total: number; page: number; pageSize: number };
 const apiDefault = process.env.NEXT_PUBLIC_AUTH_API_URL ?? process.env.AUTH_API_URL ?? "http://localhost:4000";
@@ -161,9 +162,16 @@ function Review() {
     finally { setBusy(false); }
   }
   const version = detail?.currentVersion;
+  useEffect(() => {
+    if (!detail) return;
+    const target = document.getElementById("review-detail");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [detail]);
   return <>
     <Header title="Review and publishing" subtitle="Compare questions with their source documents before you approve them." />
     <ErrorNotice value={error} /><Notice value={message} />
+    <PaperReview onChanged={() => void load()} />
     <Panel title={importedDrafts ? "Imported drafts for source review" : "Questions awaiting review"}>
       <label className="mb-3 block text-sm font-semibold">Review stage<select className="ml-2 rounded-md border p-2" value={importedDrafts ? "drafts" : "review"} onChange={event => { setImportedDrafts(event.target.value === "drafts"); setPage(1); setRows(null); setDetail(null); setEvidence(null); }}>
         <option value="review">Awaiting approval</option><option value="drafts">Imported drafts</option>
@@ -174,7 +182,7 @@ function Review() {
       <ul className="mt-3 divide-y divide-blue-100">{rows?.items.map(row => <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={String(row.id)}><span>{(row.paper as { paperCode?: string } | undefined)?.paperCode} · Question {String(row.originalQuestionNumber)}</span><Button disabled={busy} onClick={() => void inspect(String(row.id))}>Review details</Button></li>)}</ul>
       {!!rows && rows.total > 20 && <nav aria-label="Review queue pages" className="mt-3 flex items-center justify-between gap-3 text-sm"><Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><span>Page {page} of {Math.ceil(rows.total / 20)}</span><Button disabled={page * 20 >= rows.total} onClick={() => setPage(page + 1)}>Next</Button></nav>}
     </Panel>
-    {detail && version && evidence && <Panel title={`Question ${detail.originalQuestionNumber}`}>
+    {detail && version && evidence && <div id="review-detail" className="review-detail" tabIndex={-1}><Panel title={`Question ${detail.originalQuestionNumber}`}>
       <p className="text-sm font-semibold text-blue-900">{version.lifecycle.replaceAll("_", " ")}</p>
       <p className="mt-3 whitespace-pre-wrap font-bold">{version.questionText}</p>
       {version.questionTextMl && <p className="mt-2 whitespace-pre-wrap" lang="ml">{version.questionTextMl}</p>}
@@ -200,7 +208,7 @@ function Review() {
         <div><Button disabled={busy}>Save review action</Button></div>
       </form>
       {version.reviewEvents?.length ? <ul className="mt-4 space-y-2 text-sm">{version.reviewEvents.map(event => <li key={event.id}>{event.action.replaceAll("_", " ")}{event.comment ? `: ${event.comment}` : ""}</li>)}</ul> : null}
-    </Panel>}
+    </Panel></div>}
   </>;
 }
 

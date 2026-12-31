@@ -2,6 +2,14 @@
 
 This repository contains a Next.js frontend and a NestJS API. The backend uses Prisma with PostgreSQL.
 
+## UI design and paper review
+
+Use the reusable [departmental UI design skill](.agents/skills/departmental-ui-design/SKILL.md) for future interface work. The shared design system supports responsive navigation, Malayalam typography, reduced motion, keyboard-accessible paper tables and explicit publication confirmations.
+
+Administrators can select multiple papers in **Review & publishing**, validate, submit, independently approve and publish approved questions with per-question success/failure/skipped results. See the [bulk workflow and verification guide](docs/premium-ui-workflow.md) for exact steps, API additions and partial-publication behavior. Real imported drafts must never be published during testing.
+
+Verified on 2026-12-31 after SSH-tunnel recovery: 54 backend unit tests; all 15 integration checks verified (14 passed in the full run, then the initially unavailable ClamAV check passed with all 3 scanner tests on rerun); 11 fixture/live-plan/visual browser checks and the isolated authenticated browser journey passed. Frontend lint, both production builds and both dependency audits passed (zero vulnerabilities); all 18 migrations are current. All 700 KSR questions and versions remain DRAFT, with no real publication or price changes. Confirmed disposable schemas were cleaned up. See the [verification record and remaining limitations](docs/premium-ui-verification.md) and [desktop/mobile evidence](docs/screenshots/premium-refresh/README.md).
+
 ## Public branding and content policy
 
 The public frontend uses independent **Departmental Exam Preparation Platform** branding and does not use government names, emblems or logos as platform branding. Original practice questions are described as based on previous-year examination patterns; reproduced previous-year papers must be identified separately. The footer and About page carry a non-affiliation disclaimer. Source references, copyright and reproduction-permission records remain in the private Question Bank CMS. The publishing workflow requires confirmed reproduction permission with evidence for source documents before source-based questions can be published. Apply the same policy to future frontend pages and content labels.

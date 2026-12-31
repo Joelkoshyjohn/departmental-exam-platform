@@ -3,6 +3,25 @@ import { ConflictException, UnprocessableEntityException } from "@nestjs/common"
 import { test } from "node:test";
 import { QuestionAccessTier, QuestionLifecycle, QuestionReviewStatus, QuestionSourceDisposition } from "../generated/prisma/client";
 import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
+import { PaperReviewAction } from "./question-bank-workflow.dto";
+
+test("paper actions preserve deletions, exclude unresolved content, report failures and skip other stages", async () => {
+  const questions = [
+    { id: "active", sourceDisposition: "ACTIVE", lifecycle: "PENDING_REVIEW" },
+    { id: "deleted", sourceDisposition: "DELETED", lifecycle: "PENDING_REVIEW" },
+    { id: "unresolved", sourceDisposition: "UNRESOLVED", lifecycle: "PENDING_REVIEW" },
+    { id: "draft", sourceDisposition: "ACTIVE", lifecycle: "DRAFT" },
+    { id: "self", sourceDisposition: "ACTIVE", lifecycle: "PENDING_REVIEW" },
+  ].map((q, i) => ({ ...q, originalQuestionNumber: String(i + 1), versions: [{ lifecycle: q.lifecycle }] }));
+  const service = new QuestionBankWorkflowService({ examinationPaper: { findUnique: async () => ({ archivedAt: null }) }, question: { findMany: async () => questions } } as never);
+  const processed: string[] = [];
+  service.approve = async id => { processed.push(id); if (id === "self") throw new ConflictException("Content preparers cannot approve their own questions"); return {} as never; };
+  const result = await service.paperReviewAction("paper", { action: PaperReviewAction.APPROVE }, {} as never);
+  assert.deepEqual(processed, ["active", "deleted", "self"]);
+  assert.equal(result.success, 2); assert.equal(result.failed, 1); assert.equal(result.skipped, 2);
+  assert.match(result.results[4].reason!, /cannot approve/);
+  await assert.rejects(() => service.paperReviewAction("paper", { action: PaperReviewAction.PUBLISH }, {} as never), /access tier/);
+});
 
 const preparerId = "preparer-1"; const preparer = { id: preparerId } as never;
 const reviewerId = "reviewer-2"; const reviewer = { id: reviewerId } as never;

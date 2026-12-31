@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { QuestionAccessTier, QuestionLifecycle, QuestionReviewEventAction, QuestionReviewStatus, QuestionSourceDisposition } from "../generated/prisma/client";
 import { AuthenticatedUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma/prisma.service";
-import { BulkQuestionIdsDto, PublishQuestionDto, RejectQuestionDto, ReviewCommentDto, WithdrawDto } from "./question-bank-workflow.dto";
+import { BulkQuestionIdsDto, PaperReviewActionDto, PublishQuestionDto, RejectQuestionDto, ReviewCommentDto, WithdrawDto } from "./question-bank-workflow.dto";
 
 const sourceEvidenceSelect = { id: true, originalFileName: true, mimeType: true, sha256: true, pageCount: true, metadata: true, provenance: true, sourceOwner: true, reproductionPermissionStatus: true, permissionEvidenceRef: true, sourceReference: true, createdAt: true };
 const currentVersionInclude = {
@@ -19,6 +19,63 @@ const questionWithCurrentVersion = {
 @Injectable()
 export class QuestionBankWorkflowService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async reviewPapers(page = 1, search?: string) {
+    const where = { archivedAt: null, ...(search ? { paperCode: { contains: search, mode: "insensitive" as const } } : {}) };
+    const [papers, total] = await this.prisma.$transaction([
+      this.prisma.examinationPaper.findMany({ where, skip: (page - 1) * 50, take: 50,
+        orderBy: [{ paperYear: "desc" }, { id: "asc" }],
+        include: { subject: { include: { exam: true } }, questions: {
+          where: { archivedAt: null }, select: { lifecycle: true, sourceDisposition: true, versions: {
+            orderBy: { version: "desc" }, take: 1, select: { lifecycle: true },
+          } },
+        } },
+      }),
+      this.prisma.examinationPaper.count({ where }),
+    ]);
+    return { total, page, pageSize: 50, items: papers.map(paper => {
+      const count = (state: QuestionLifecycle) => paper.questions.filter(q => q.versions[0]?.lifecycle === state && (state !== QuestionLifecycle.PUBLISHED || q.lifecycle === QuestionLifecycle.PUBLISHED)).length;
+      return { id: paper.id, paperCode: paper.paperCode, paperYear: paper.paperYear, session: paper.session,
+        examName: paper.subject.exam.name, subjectName: paper.subject.name,
+        total: paper.questions.length, draft: count(QuestionLifecycle.DRAFT), validated: count(QuestionLifecycle.VALIDATED),
+        pending: count(QuestionLifecycle.PENDING_REVIEW), approved: count(QuestionLifecycle.APPROVED), published: count(QuestionLifecycle.PUBLISHED),
+        deleted: paper.questions.filter(q => q.sourceDisposition === QuestionSourceDisposition.DELETED).length,
+        unresolved: paper.questions.filter(q => q.sourceDisposition === QuestionSourceDisposition.UNRESOLVED).length };
+    }) };
+  }
+
+  async paperReviewAction(paperId: string, dto: PaperReviewActionDto, actor: AuthenticatedUser) {
+    if (dto.action === "publish" && !dto.accessTier) throw new BadRequestException("Choose a publication access tier");
+    const paper = await this.prisma.examinationPaper.findUnique({ where: { id: paperId }, select: { archivedAt: true } });
+    if (!paper || paper.archivedAt) throw new NotFoundException("Paper not found");
+    const questions = await this.prisma.question.findMany({ where: { paperId, archivedAt: null },
+      orderBy: { originalQuestionNumber: "asc" }, select: { id: true, originalQuestionNumber: true, sourceDisposition: true,
+        versions: { orderBy: { version: "desc" }, take: 1, select: { lifecycle: true } } } });
+    const required = { validate: "DRAFT", submit: "VALIDATED", approve: "PENDING_REVIEW", publish: "APPROVED" }[dto.action];
+    const results: { questionId: string; number: string; status: "success" | "failed" | "skipped"; reason?: string }[] = [];
+    // Bounded concurrency protects the shared connection pool. Each existing operation
+    // rechecks state, evidence and actor inside its own audited transaction.
+    for (const question of questions) {
+      const base = { questionId: question.id, number: question.originalQuestionNumber };
+      if (question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED || question.versions[0]?.lifecycle !== required) {
+        results.push({ ...base, status: "skipped", reason: question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED ? "Unresolved source question" : `Requires ${required}` });
+        continue;
+      }
+      try {
+        if (dto.action === "validate") await this.validate(question.id, actor);
+        else if (dto.action === "submit") await this.submit(question.id, actor);
+        else if (dto.action === "approve") await this.approve(question.id, actor);
+        else await this.publishQuestion(question.id, { accessTier: dto.accessTier! }, actor);
+        results.push({ ...base, status: "success" });
+      } catch (error) {
+        const response = error instanceof HttpException ? error.getResponse() : null;
+        const details = response && typeof response === "object" && "errors" in response && Array.isArray(response.errors) ? response.errors.filter((item): item is string => typeof item === "string").join("; ") : null;
+        results.push({ ...base, status: "failed", reason: details || (error instanceof HttpException ? error.message : "Operation failed. Refresh the paper before retrying.") });
+      }
+    }
+    return { paperId, action: dto.action, results, success: results.filter(r => r.status === "success").length,
+      failed: results.filter(r => r.status === "failed").length, skipped: results.filter(r => r.status === "skipped").length };
+  }
 
   async pendingQueue(query: { page?: number; pageSize?: number; search?: string; paperId?: string; importedDrafts?: boolean }) {
     const page = Math.max(1, query.page ?? 1); const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 25));

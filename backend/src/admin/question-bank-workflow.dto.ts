@@ -8,6 +8,11 @@ export class RejectQuestionDto {
   @IsOptional() @IsString() @MaxLength(5000) comment?: string;
 }
 export class PublishQuestionDto { @IsEnum(QuestionAccessTier) accessTier!: QuestionAccessTier; }
+export enum PaperReviewAction { VALIDATE = "validate", SUBMIT = "submit", APPROVE = "approve", PUBLISH = "publish" }
+export class PaperReviewActionDto {
+  @IsEnum(PaperReviewAction) action!: PaperReviewAction;
+  @IsOptional() @IsEnum(QuestionAccessTier) accessTier?: QuestionAccessTier;
+}
 export class BulkQuestionIdsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @IsUUID("all", { each: true }) questionIds!: string[];
 }
