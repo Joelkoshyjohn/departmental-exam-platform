@@ -22,17 +22,15 @@ export class QuestionBankWorkflowService {
 
   async reviewPapers(page = 1, search?: string) {
     const where = { archivedAt: null, ...(search ? { paperCode: { contains: search, mode: "insensitive" as const } } : {}) };
-    const [papers, total] = await this.prisma.$transaction([
-      this.prisma.examinationPaper.findMany({ where, skip: (page - 1) * 50, take: 50,
+    const papers = await this.prisma.examinationPaper.findMany({ where, skip: (page - 1) * 50, take: 50,
         orderBy: [{ paperYear: "desc" }, { id: "asc" }],
         include: { subject: { include: { exam: true } }, questions: {
           where: { archivedAt: null }, select: { lifecycle: true, sourceDisposition: true, versions: {
             orderBy: { version: "desc" }, take: 1, select: { lifecycle: true },
           } },
         } },
-      }),
-      this.prisma.examinationPaper.count({ where }),
-    ]);
+      });
+    const total = await this.prisma.examinationPaper.count({ where });
     return { total, page, pageSize: 50, items: papers.map(paper => {
       const count = (state: QuestionLifecycle) => paper.questions.filter(q => q.versions[0]?.lifecycle === state && (state !== QuestionLifecycle.PUBLISHED || q.lifecycle === QuestionLifecycle.PUBLISHED)).length;
       return { id: paper.id, paperCode: paper.paperCode, paperYear: paper.paperYear, session: paper.session,
@@ -45,6 +43,25 @@ export class QuestionBankWorkflowService {
   }
 
   async paperReviewAction(paperId: string, dto: PaperReviewActionDto, actor: AuthenticatedUser) {
+    const results: { questionId: string; number: string; status: "success" | "failed" | "skipped"; reason?: string }[] = [];
+    await this.processPaperAction(paperId, dto, actor, event => {
+      if (event.type === "result") results.push(event.result);
+    });
+    return { paperId, action: dto.action, results, success: results.filter(r => r.status === "success").length,
+      failed: results.filter(r => r.status === "failed").length, skipped: results.filter(r => r.status === "skipped").length };
+  }
+
+  async paperReviewActionStream(paperId: string, dto: PaperReviewActionDto, actor: AuthenticatedUser, write: (event: any) => void) {
+    const results: { questionId: string; number: string; status: "success" | "failed" | "skipped"; reason?: string }[] = [];
+    await this.processPaperAction(paperId, dto, actor, event => {
+      if (event.type === "result") results.push(event.result);
+      write(event);
+    });
+    write({ type: "complete", paperId, action: dto.action, results, success: results.filter(r => r.status === "success").length,
+      failed: results.filter(r => r.status === "failed").length, skipped: results.filter(r => r.status === "skipped").length });
+  }
+
+  private async processPaperAction(paperId: string, dto: PaperReviewActionDto, actor: AuthenticatedUser, emit: (event: any) => void) {
     if (dto.action === "publish" && !dto.accessTier) throw new BadRequestException("Choose a publication access tier");
     const paper = await this.prisma.examinationPaper.findUnique({ where: { id: paperId }, select: { archivedAt: true } });
     if (!paper || paper.archivedAt) throw new NotFoundException("Paper not found");
@@ -53,12 +70,14 @@ export class QuestionBankWorkflowService {
         versions: { orderBy: { version: "desc" }, take: 1, select: { lifecycle: true } } } });
     const required = { validate: "DRAFT", submit: "VALIDATED", approve: "PENDING_REVIEW", publish: "APPROVED" }[dto.action];
     const results: { questionId: string; number: string; status: "success" | "failed" | "skipped"; reason?: string }[] = [];
+    emit({ type: "start", paperId, action: dto.action, total: questions.length });
     // Bounded concurrency protects the shared connection pool. Each existing operation
     // rechecks state, evidence and actor inside its own audited transaction.
     for (const question of questions) {
       const base = { questionId: question.id, number: question.originalQuestionNumber };
       if (question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED || question.versions[0]?.lifecycle !== required) {
-        results.push({ ...base, status: "skipped", reason: question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED ? "Unresolved source question" : `Requires ${required}` });
+        const result = { ...base, status: "skipped" as const, reason: question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED ? "Unresolved source question" : `Requires ${required}` };
+        results.push(result); emit({ type: "result", paperId, result, done: results.length, total: questions.length });
         continue;
       }
       try {
@@ -66,15 +85,15 @@ export class QuestionBankWorkflowService {
         else if (dto.action === "submit") await this.submit(question.id, actor);
         else if (dto.action === "approve") await this.approve(question.id, actor);
         else await this.publishQuestion(question.id, { accessTier: dto.accessTier! }, actor);
-        results.push({ ...base, status: "success" });
+        const result = { ...base, status: "success" as const };
+        results.push(result); emit({ type: "result", paperId, result, done: results.length, total: questions.length });
       } catch (error) {
         const response = error instanceof HttpException ? error.getResponse() : null;
         const details = response && typeof response === "object" && "errors" in response && Array.isArray(response.errors) ? response.errors.filter((item): item is string => typeof item === "string").join("; ") : null;
-        results.push({ ...base, status: "failed", reason: details || (error instanceof HttpException ? error.message : "Operation failed. Refresh the paper before retrying.") });
+        const result = { ...base, status: "failed" as const, reason: details || (error instanceof HttpException ? error.message : "Operation failed. Refresh the paper before retrying.") };
+        results.push(result); emit({ type: "result", paperId, result, done: results.length, total: questions.length });
       }
     }
-    return { paperId, action: dto.action, results, success: results.filter(r => r.status === "success").length,
-      failed: results.filter(r => r.status === "failed").length, skipped: results.filter(r => r.status === "skipped").length };
   }
 
   async pendingQueue(query: { page?: number; pageSize?: number; search?: string; paperId?: string; importedDrafts?: boolean }) {
@@ -87,10 +106,8 @@ export class QuestionBankWorkflowService {
       ...(query.search ? { OR: [{ originalQuestionNumber: filter }, { paper: { paperCode: filter } },
         { versions: { some: { lifecycle, OR: [{ questionText: filter }, { questionTextMl: filter }] } } }] } : {}),
     };
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.question.findMany({ where, orderBy: { updatedAt: "asc" }, skip: (page - 1) * pageSize, take: pageSize, include: questionWithCurrentVersion }),
-      this.prisma.question.count({ where }),
-    ]);
+    const items = await this.prisma.question.findMany({ where, orderBy: { updatedAt: "asc" }, skip: (page - 1) * pageSize, take: pageSize, include: questionWithCurrentVersion });
+    const total = await this.prisma.question.count({ where });
     return { items, page, pageSize, total, pageCount: Math.ceil(total / pageSize) };
   }
 
@@ -120,12 +137,12 @@ export class QuestionBankWorkflowService {
   }
 
   async approve(questionId: string, actor: AuthenticatedUser, comment?: string) {
-    return this.prisma.$transaction(async (tx) => {
-      const question = await this.getQuestion(questionId, tx);
-      const version = question.versions[0];
-      if (!version || ![QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== QuestionLifecycle.PENDING_REVIEW) throw new ConflictException("Only a question pending review can be approved");
-      if ((version.createdById ?? question.createdById) === actor.id) throw new ConflictException("Content preparers cannot approve their own questions");
-      this.assertPublishable(question, version);
+    const question = await this.getQuestion(questionId);
+    const version = question.versions[0];
+    if (!version || ![QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== QuestionLifecycle.PENDING_REVIEW) throw new ConflictException("Only a question pending review can be approved");
+    if ((version.createdById ?? question.createdById) === actor.id) throw new ConflictException("Content preparers cannot approve their own questions");
+    this.assertPublishable(question, version);
+    await this.prisma.$transaction(async (tx) => {
       const verifiedAt = new Date();
       const evidenceSnapshot = (source: any) => source ? { id: source.id, sha256: source.sha256, sourceReference: source.sourceReference, provenance: source.provenance, sourceOwner: source.sourceOwner, reproductionPermissionStatus: source.reproductionPermissionStatus, permissionEvidenceRef: source.permissionEvidenceRef } : null;
       const changed = await tx.questionVersion.updateMany({ where: { id: version.id, lifecycle: QuestionLifecycle.PENDING_REVIEW }, data: { lifecycle: QuestionLifecycle.APPROVED, reviewStatus: QuestionReviewStatus.VERIFIED, reviewedAt: verifiedAt, reviewedById: actor.id, sourceVerifiedAt: verifiedAt, answerVerifiedAt: version.correctOptionKey ? verifiedAt : null, translationVerifiedAt: verifiedAt, reviewEvidence: { imported: version.reviewEvidence, verified: { verifiedAt: verifiedAt.toISOString(), reviewerUserId: actor.id, questionSource: evidenceSnapshot(version.sourceDocument), answerKeySource: evidenceSnapshot(question.paper.answerKeyDocument) } } as never } });
@@ -133,24 +150,24 @@ export class QuestionBankWorkflowService {
       if (question.lifecycle === QuestionLifecycle.PENDING_REVIEW) await this.moveQuestion(tx, question.id, QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.APPROVED);
       await this.event(tx, version.id, actor.id, QuestionReviewEventAction.APPROVED, QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.APPROVED, comment);
       await this.audit(tx, actor.id, question.id, "question_bank.question.approved");
-      return this.getQuestion(questionId, tx);
     }, { timeout: 30_000, maxWait: 30_000 });
+    return this.getQuestion(questionId);
   }
 
   async reject(questionId: string, dto: RejectQuestionDto, actor: AuthenticatedUser) {
     const reason = dto.reason.trim();
     if (!reason) throw new BadRequestException("A rejection reason is required");
-    return this.prisma.$transaction(async (tx) => {
-      const question = await this.getQuestion(questionId, tx); const version = question.versions[0];
-      if (!version || ![QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== QuestionLifecycle.PENDING_REVIEW) throw new ConflictException("Only a question pending review can be rejected");
-      if ((version.createdById ?? question.createdById) === actor.id) throw new ConflictException("Content preparers cannot review their own questions");
+    const question = await this.getQuestion(questionId); const version = question.versions[0];
+    if (!version || ![QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== QuestionLifecycle.PENDING_REVIEW) throw new ConflictException("Only a question pending review can be rejected");
+    if ((version.createdById ?? question.createdById) === actor.id) throw new ConflictException("Content preparers cannot review their own questions");
+    await this.prisma.$transaction(async (tx) => {
       const changed = await tx.questionVersion.updateMany({ where: { id: version.id, lifecycle: QuestionLifecycle.PENDING_REVIEW }, data: { lifecycle: QuestionLifecycle.DRAFT, reviewStatus: QuestionReviewStatus.REJECTED, reviewedAt: new Date(), reviewedById: actor.id } });
       if (changed.count !== 1) throw new ConflictException("Question changed while rejection was being recorded");
       if (question.lifecycle === QuestionLifecycle.PENDING_REVIEW) await this.moveQuestion(tx, question.id, QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.DRAFT);
       await this.event(tx, version.id, actor.id, QuestionReviewEventAction.REJECTED, QuestionLifecycle.PENDING_REVIEW, QuestionLifecycle.DRAFT, dto.comment, reason);
       await this.audit(tx, actor.id, question.id, "question_bank.question.rejected");
-      return this.getQuestion(questionId, tx);
     }, { timeout: 30_000, maxWait: 30_000 });
+    return this.getQuestion(questionId);
   }
 
   async comment(questionId: string, dto: ReviewCommentDto, actor: AuthenticatedUser) {
@@ -165,13 +182,15 @@ export class QuestionBankWorkflowService {
   async bulkApprove(dto: BulkQuestionIdsDto, actor: AuthenticatedUser) { return this.bulk(dto.questionIds, (id) => this.approve(id, actor)); }
 
   async publishQuestion(questionId: string, dto: PublishQuestionDto, actor: AuthenticatedUser) {
-    try { return await this.prisma.$transaction(async (tx) => {
-      const question = await this.getQuestion(questionId, tx); const version = question.versions[0];
-      if (!version || ![QuestionLifecycle.APPROVED, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== QuestionLifecycle.APPROVED) throw new ConflictException("Only an approved question can be published");
-      this.assertPublishable(question, version);
+    const question = await this.getQuestion(questionId); const version = question.versions[0];
+    if (!version || ![QuestionLifecycle.APPROVED, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== QuestionLifecycle.APPROVED) throw new ConflictException("Only an approved question can be published");
+    this.assertPublishable(question, version);
+    try {
+      await this.prisma.$transaction(async (tx) => {
       await this.publishVersion(tx, question, version, dto.accessTier, actor);
-      return this.getQuestion(questionId, tx);
-    }, { timeout: 30_000, maxWait: 30_000 }); } catch (error) { if (transactionConflict(error)) throw new ConflictException("Publication changed concurrently"); throw error; }
+      }, { timeout: 30_000, maxWait: 30_000 });
+      return this.getQuestion(questionId);
+    } catch (error) { if (transactionConflict(error)) throw new ConflictException("Publication changed concurrently"); throw error; }
   }
 
   async publishPaper(paperId: string, dto: PublishQuestionDto, actor: AuthenticatedUser) {
@@ -232,17 +251,17 @@ export class QuestionBankWorkflowService {
   }
 
   private async transition(questionId: string, from: QuestionLifecycle, to: QuestionLifecycle, action: QuestionReviewEventAction, actor: AuthenticatedUser) {
-    return this.prisma.$transaction(async (tx) => {
-      const question = await this.getQuestion(questionId, tx); const version = question.versions[0];
-      if (!version || ![from, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== from || question.lifecycle === QuestionLifecycle.PUBLISHED && !version.correctionOfVersionId) throw new ConflictException(`Question cannot transition from ${question.lifecycle} to ${to}`);
-      if (to === QuestionLifecycle.VALIDATED) this.assertPublishable(question, version);
+    const question = await this.getQuestion(questionId); const version = question.versions[0];
+    if (!version || ![from, QuestionLifecycle.PUBLISHED].includes(question.lifecycle) || version.lifecycle !== from || question.lifecycle === QuestionLifecycle.PUBLISHED && !version.correctionOfVersionId) throw new ConflictException(`Question cannot transition from ${question.lifecycle} to ${to}`);
+    if (to === QuestionLifecycle.VALIDATED) this.assertPublishable(question, version);
+    await this.prisma.$transaction(async (tx) => {
       const changed = await tx.questionVersion.updateMany({ where: { id: version.id, lifecycle: from }, data: { lifecycle: to, ...(to === QuestionLifecycle.PENDING_REVIEW ? { reviewStatus: QuestionReviewStatus.PENDING_REVIEW } : to === QuestionLifecycle.VALIDATED ? { reviewStatus: QuestionReviewStatus.UNREVIEWED, reviewedAt: null, reviewedById: null, sourceVerifiedAt: null, answerVerifiedAt: null, translationVerifiedAt: null } : {}) } });
       if (changed.count !== 1) throw new ConflictException("Question changed during lifecycle transition");
       if (question.lifecycle === from) await this.moveQuestion(tx, question.id, from, to);
       await this.event(tx, version.id, actor.id, action, from, to);
       await this.audit(tx, actor.id, question.id, `question_bank.question.${action.toLowerCase()}`);
-      return this.getQuestion(questionId, tx);
     }, { timeout: 30_000, maxWait: 30_000 });
+    return this.getQuestion(questionId);
   }
 
   private assertPublishable(question: any, version: any): void {

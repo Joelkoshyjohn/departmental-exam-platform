@@ -6,7 +6,10 @@ export function csrfToken() {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+type ApiInit = RequestInit & { timeoutMs?: number };
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const { timeoutMs = 60_000, ...requestInit } = init;
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -14,7 +17,22 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const csrf = csrfToken();
     if (csrf) headers.set("X-CSRF-Token", csrf);
   }
-  const response = await fetch(`${apiBase}${path}`, { ...init, method, headers, credentials: "include", cache: "no-store" });
+  const externalSignal = requestInit.signal;
+  const controller = new AbortController();
+  if (externalSignal?.aborted) controller.abort();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromExternal = () => controller.abort();
+  externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase}${path}`, { ...requestInit, method, headers, credentials: "include", cache: "no-store", signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new ApiError(408, "Request timed out. Refresh the latest statuses before retrying.");
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+    externalSignal?.removeEventListener("abort", abortFromExternal);
+  }
   if (!response.ok) {
     const payload = await response.json().catch(() => ({})) as { message?: string | string[] };
     const message = Array.isArray(payload.message) ? payload.message[0] : payload.message;

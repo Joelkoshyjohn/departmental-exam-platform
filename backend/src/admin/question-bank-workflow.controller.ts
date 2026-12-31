@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { Response } from "express";
 import { Role } from "../generated/prisma/client";
 import { AuthenticatedRequest } from "../auth/auth.types";
 import { CsrfGuard } from "../auth/csrf.guard";
@@ -21,6 +22,12 @@ export class QuestionBankWorkflowController {
   }
   @Post("papers/:id/review-action") paperAction(@Param("id", ParseUUIDPipe) id: string, @Body() body: PaperReviewActionDto, @Req() req: AuthenticatedRequest) {
     return this.workflow.paperReviewAction(id, body, req.auth!.user);
+  }
+  @Post("papers/:id/review-action-stream") async paperActionStream(@Param("id", ParseUUIDPipe) id: string, @Body() body: PaperReviewActionDto, @Req() req: AuthenticatedRequest, @Res({ passthrough: true }) response: Response) {
+    response.setHeader("Content-Type", "application/x-ndjson");
+    response.setHeader("Cache-Control", "no-store");
+    await this.workflow.paperReviewActionStream(id, body, req.auth!.user, event => response.write(`${JSON.stringify(event)}\n`));
+    response.end();
   }
 
   @Get("review/queue") queue(@Query("page") page?: string, @Query("pageSize") pageSize?: string, @Query("search") search?: string, @Query("paperId") paperId?: string, @Query("stage") stage?: string) {

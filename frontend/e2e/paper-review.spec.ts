@@ -10,8 +10,17 @@ test("paper selection confirms bulk operations, exposes partial failures and sup
     if (path === "/auth/me" || path === "/admin/profile") return json({ user });
     if (path === "/admin/question-bank/review/queue") return json({ items: [], total: 0 });
     if (path === "/admin/question-bank/review/papers") return json({ total: 2, items: [1, 2].map(n => ({ id: String(n), paperCode: `KSR-${n}`, paperYear: 2025, session: "June", examName: "Account Test Higher", subjectName: "Kerala Service Rules", total: 100, draft: 95, validated: 0, pending: 0, approved: 0, published: 0, deleted: 2, unresolved: 5 })) });
-    if (path.endsWith("/review-action")) {
+    if (path.endsWith("/review-action") || path.endsWith("/review-action-stream")) {
       actions.push(route.request().postDataJSON());
+      if (path.endsWith("/review-action-stream")) {
+        const paperId = path.split("/")[4];
+        const events = [
+          { type: "start", paperId, total: 100 },
+          { type: "result", paperId, result: { questionId: "failed", number: "7", status: "failed", reason: "Answer-key evidence is incomplete" }, done: 100, total: 100 },
+          { type: "complete", paperId, success: 94, failed: 1, skipped: 5, results: [{ questionId: "failed", number: "7", status: "failed", reason: "Answer-key evidence is incomplete" }] },
+        ];
+        return route.fulfill({ contentType: "application/x-ndjson", body: events.map(event => JSON.stringify(event)).join("\n") + "\n" });
+      }
       return json({ paperId: path.split("/")[4], success: 94, failed: 1, skipped: 5, results: [{ questionId: "failed", number: "7", status: "failed", reason: "Answer-key evidence is incomplete" }] });
     }
     return route.continue();
