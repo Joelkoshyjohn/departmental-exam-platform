@@ -131,31 +131,49 @@ export class QuestionBankService {
   }
   async updateDraftQuestion(id: string, dto: UpdateDraftQuestionDto, actor: AuthenticatedUser) {
     return this.write("question", "draft_updated", async () => {
-      const question = await this.prisma.question.findUnique({ where: { id }, include: { versions: { orderBy: { version: "desc" }, take: 1 } } });
+      const question = await this.prisma.question.findUnique({ where: { id }, include: { versions: { orderBy: { version: "desc" }, take: 1, include: { options: true, bookletMappings: true } } } });
       const version = question?.versions[0];
       if (!question || question.archivedAt) throw new NotFoundException("Question not found");
       const correction = question.lifecycle === QuestionLifecycle.PUBLISHED && Boolean(version?.correctionOfVersionId);
       if (!version || version.lifecycle !== QuestionLifecycle.DRAFT || question.lifecycle !== QuestionLifecycle.DRAFT && !correction) throw new ConflictException("Only the current draft question can be edited");
       if (correction && (dto.sourceDisposition !== undefined || dto.topicIds !== undefined)) throw new BadRequestException("Correction drafts cannot change published source disposition or topics");
-      if (dto.options) this.validateOptions(dto.options, dto.correctOptionKey ?? version.correctOptionKey ?? undefined, dto.unresolvedReason ?? version.unresolvedReason ?? undefined, (dto.sourceDisposition ?? question.sourceDisposition) !== "DELETED");
       const nextDisposition = dto.sourceDisposition ?? question.sourceDisposition;
+      const nextAnswerKey = nextDisposition === "ACTIVE" ? dto.correctOptionKey ?? version.correctOptionKey : null;
+      if (dto.options) this.validateOptions(dto.options, nextAnswerKey ?? undefined, dto.unresolvedReason ?? version.unresolvedReason ?? undefined, nextDisposition !== "DELETED");
       if (nextDisposition !== "ACTIVE" && dto.correctOptionKey) throw new BadRequestException("Deleted or unresolved questions cannot contain an official answer");
       if (nextDisposition === "UNRESOLVED" && !(dto.unresolvedReason ?? version.unresolvedReason)?.trim()) throw new BadRequestException("An unresolved question requires a reason");
       if (dto.correctOptionKey && !dto.options) {
         const existing = await this.prisma.answerOption.findMany({ where: { questionVersionId: version.id }, select: { optionKey: true } });
         if (!existing.some((option) => option.optionKey === dto.correctOptionKey)) throw new BadRequestException("Correct answer must match one of the four options");
       }
+      if (dto.correctOptionKey && dto.correctOptionKey !== version.correctOptionKey && version.bookletMappings.length && !dto.bookletMappings) throw new BadRequestException("Changing the official answer requires explicit booklet mappings");
       if (dto.sourceDocumentId) await this.validateSourceDocuments([dto.sourceDocumentId]);
       if (dto.topicIds) await this.validateTopics(question.paperId, dto.topicIds);
       if (dto.bookletMappings) await this.validateBookletMappings(question.paperId, dto.bookletMappings, dto.correctOptionKey ?? version.correctOptionKey ?? undefined);
       return this.prisma.$transaction(async (tx) => {
         if (!correction && dto.sourceDisposition !== undefined) await tx.question.update({ where: { id }, data: { sourceDisposition: dto.sourceDisposition } });
-        await tx.questionVersion.update({ where: { id: version.id }, data: { questionText: dto.questionText, questionTextMl: dto.questionTextMl, originalLanguage: dto.originalLanguage, explanation: dto.explanation, explanationMl: dto.explanationMl, correctOptionKey: nextDisposition === "ACTIVE" ? dto.correctOptionKey : null, currentRuleAnswerKey: dto.currentRuleAnswerKey, unresolvedReason: dto.correctOptionKey || nextDisposition === "DELETED" ? null : dto.unresolvedReason, sourceDocumentId: dto.sourceDocumentId, sourcePage: dto.sourcePage, officialAnswerKeyPage: dto.officialAnswerKeyPage, officialAnswerKeyRef: dto.officialAnswerKeyRef, officialAnswerMetadata: dto.officialAnswerMetadata as never,
-          ...(dto.options ? { options: { deleteMany: {}, create: dto.options.map(optionData) } } : {}) } });
-        if (dto.bookletMappings) {
-          await tx.bookletQuestionMapping.deleteMany({ where: { questionVersionId: version.id } });
-          await tx.bookletQuestionMapping.createMany({ data: dto.bookletMappings.map((mapping) => ({ paperBookletId: mapping.paperBookletId, questionVersionId: version.id, originalQuestionNumber: question.originalQuestionNumber, optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: mapping.officialCorrectOptionKey ?? dto.correctOptionKey ?? version.correctOptionKey, answerKeyPage: mapping.answerKeyPage ?? dto.officialAnswerKeyPage ?? version.officialAnswerKeyPage })) });
-        }
+        const changed = await tx.questionVersion.updateMany({ where: { id: version.id, lifecycle: QuestionLifecycle.DRAFT }, data: { lifecycle: QuestionLifecycle.SUPERSEDED } });
+        if (changed.count !== 1) throw new ConflictException("Draft changed while the revision was being recorded");
+        const next = await tx.questionVersion.create({ data: {
+          questionId: id, version: version.version + 1, lifecycle: QuestionLifecycle.DRAFT, createdById: actor.id,
+          correctionOfVersionId: correction ? version.correctionOfVersionId : version.id,
+          correctionReason: dto.revisionReason?.trim() || version.correctionReason || "Draft edit",
+          correctionEvidence: dto.revisionEvidence?.trim() || version.correctionEvidence,
+          questionText: dto.questionText ?? version.questionText, questionTextMl: dto.questionTextMl ?? version.questionTextMl,
+          originalLanguage: dto.originalLanguage ?? version.originalLanguage, explanation: dto.explanation ?? version.explanation,
+          explanationMl: dto.explanationMl ?? version.explanationMl, assets: version.assets as never,
+          ruleReferences: version.ruleReferences as never, ruleEvidence: version.ruleEvidence as never, reviewEvidence: version.reviewEvidence as never,
+          historicalAnswerKey: version.historicalAnswerKey, currentRuleAnswerKey: dto.currentRuleAnswerKey ?? version.currentRuleAnswerKey,
+          correctOptionKey: nextAnswerKey,
+          unresolvedReason: nextAnswerKey || nextDisposition === "DELETED" ? null : dto.unresolvedReason ?? version.unresolvedReason,
+          sourceDocumentId: dto.sourceDocumentId ?? version.sourceDocumentId, sourcePage: dto.sourcePage ?? version.sourcePage,
+          officialAnswerKeyPage: dto.officialAnswerKeyPage ?? version.officialAnswerKeyPage,
+          officialAnswerKeyRef: dto.officialAnswerKeyRef ?? version.officialAnswerKeyRef,
+          officialAnswerMetadata: (dto.officialAnswerMetadata ?? version.officialAnswerMetadata) as never,
+          options: { create: dto.options ? dto.options.map(optionData) : version.options.map((option) => ({ optionKey: option.optionKey, originalOrder: option.originalOrder, optionText: option.optionText, optionTextMl: option.optionTextMl })) },
+          bookletMappings: { create: dto.bookletMappings ? dto.bookletMappings.map((mapping) => ({ paperBookletId: mapping.paperBookletId, originalQuestionNumber: question.originalQuestionNumber, optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: nextDisposition === "ACTIVE" ? mapping.officialCorrectOptionKey ?? nextAnswerKey : null, answerKeyPage: mapping.answerKeyPage ?? dto.officialAnswerKeyPage ?? version.officialAnswerKeyPage })) : version.bookletMappings.map((mapping) => ({ paperBookletId: mapping.paperBookletId, originalQuestionNumber: mapping.originalQuestionNumber, optionOrder: mapping.optionOrder as never, officialCorrectOptionKey: nextDisposition === "ACTIVE" ? mapping.officialCorrectOptionKey : null, answerKeyPage: mapping.answerKeyPage })) },
+        } });
+        await tx.questionReviewEvent.create({ data: { questionVersionId: next.id, actorUserId: actor.id, action: "CORRECTION_CREATED", comment: dto.revisionReason?.trim() || "Draft edit" } });
         if (dto.topicIds) {
           await tx.questionTopic.deleteMany({ where: { questionId: id } });
           await tx.questionTopic.createMany({ data: dto.topicIds.map((topicId) => ({ questionId: id, topicId })) });

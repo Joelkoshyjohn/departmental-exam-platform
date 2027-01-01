@@ -75,8 +75,8 @@ export class QuestionBankWorkflowService {
     // rechecks state, evidence and actor inside its own audited transaction.
     for (const question of questions) {
       const base = { questionId: question.id, number: question.originalQuestionNumber };
-      if (question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED || question.versions[0]?.lifecycle !== required) {
-        const result = { ...base, status: "skipped" as const, reason: question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED ? "Unresolved source question" : `Requires ${required}` };
+      if (question.sourceDisposition !== QuestionSourceDisposition.ACTIVE || question.versions[0]?.lifecycle !== required) {
+        const result = { ...base, status: "skipped" as const, reason: question.sourceDisposition === QuestionSourceDisposition.UNRESOLVED ? "Unresolved source question" : question.sourceDisposition === QuestionSourceDisposition.DELETED ? "Officially deleted source question" : `Requires ${required}` };
         results.push(result); emit({ type: "result", paperId, result, done: results.length, total: questions.length });
         continue;
       }

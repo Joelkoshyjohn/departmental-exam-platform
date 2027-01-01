@@ -20,7 +20,7 @@ Use `Origin: http://localhost:3000` for writes. For a write with an authenticate
 | PATCH, POST | `/papers/:id`, `/papers/:id/archive` | Edit/archive paper |
 | GET | `/questions` | Search drafts and filter by `paperId`, `lifecycle`, `page`, `pageSize`, `includeArchived` |
 | POST | `/papers/:paperId/questions` | Create a manual draft question |
-| PATCH, POST | `/questions/:id/draft`, `/questions/:id/archive` | Edit current draft or archive it |
+| PATCH, POST | `/questions/:id/draft`, `/questions/:id/archive` | Create a versioned draft revision or archive the question |
 
 List responses are `{ "items": [], "page": 1, "pageSize": 25, "total": 0, "pageCount": 0 }`. `pageSize` is capped at 100. `includeArchived=true` includes archived rows in the relevant collection.
 
@@ -226,7 +226,7 @@ Content-Type: application/json
 { "reason": "Reviewed translation report", "evidence": "Source document page 2, reviewer note 17", "currentRuleAnswerKey": "B" }
 ```
 
-The correction copies content, options, booklet mappings and source references into a new `DRAFT` version. Edit it through `PATCH /admin/question-bank/questions/:id/draft`, then call the Stage 3 `validate`, `submit-review`, `approve`, and `publish` endpoints. A different administrator must approve it. The original version and its official historical answer remain unchanged; `currentRuleAnswerKey` is separate. Publishing sets the prior version to `SUPERSEDED` in the same transaction as the new `PUBLISHED` version. The public preview only selects the active version and excludes withdrawn questions. No score recalculation occurs; future exam attempts can reference the stable version ID. Authorized historical result review is left to the exam engine. Reports trigger an email notification to each verified administrator through the configured SMTP service; delivery errors do not discard the report.
+The correction copies content, options, booklet mappings and source references into a new `DRAFT` version. Edit it through `PATCH /admin/question-bank/questions/:id/draft`, then call the Stage 3 `validate`, `submit-review`, `approve`, and `publish` endpoints. The PATCH also creates a new version for imported drafts and accepts optional `revisionReason` and `revisionEvidence`; it retains the previous draft as `SUPERSEDED`, including its options and booklet mappings. A changed official answer requires explicit booklet mappings. A different administrator must approve it. The original version and its official historical answer remain unchanged; `currentRuleAnswerKey` is separate. Publishing sets the prior published version to `SUPERSEDED` in the same transaction as the new `PUBLISHED` version. The public preview only selects the active version and excludes withdrawn questions. No score recalculation occurs; future exam attempts can reference the stable version ID. Authorized historical result review is left to the exam engine. Reports trigger an email notification to each verified administrator through the configured SMTP service; delivery errors do not discard the report.
 
 For Stage 5 customer catalog, practice/mock, attempt, scoring and Postman contracts, see the [Customer Examination Engine API guide](stage5-examination-api.md).
 

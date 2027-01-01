@@ -8,6 +8,7 @@ import { configuredWebOrigin, csrfCookieName, hashSecret, sessionCookieName } fr
 import { PrismaService } from "../prisma/prisma.service";
 
 test("question bank APIs validate bilingual drafts, protect access, reject duplicates and archive safely", async () => {
+  if (!new URL(process.env.DATABASE_URL ?? "postgresql://invalid/").searchParams.get("schema")?.startsWith("dep_test_")) throw new Error("This integration test requires a disposable dep_test schema");
   const previousKey = process.env.ADMIN_MFA_ENCRYPTION_KEY;
   process.env.ADMIN_MFA_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   const app = await createApplication();
@@ -28,6 +29,7 @@ test("question bank APIs validate bilingual drafts, protect access, reject dupli
     const base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/admin/question-bank`;
     const headers = (credentials?: typeof admin) => ({ Origin: configuredWebOrigin(), ...(credentials ? { Cookie: credentials.cookie, "X-CSRF-Token": credentials.csrfToken } : {}) });
     const post = (path: string, body: unknown, credentials = admin) => fetch(`${base}${path}`, { method: "POST", headers: { ...headers(credentials), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const patch = (path: string, body: unknown, credentials = admin) => fetch(`${base}${path}`, { method: "PATCH", headers: { ...headers(credentials), "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
     assert.equal((await fetch(`${base}/categories`)).status, 401);
     assert.equal((await fetch(`${base}/categories`, { headers: headers(customer) })).status, 403);
@@ -53,10 +55,10 @@ test("question bank APIs validate bilingual drafts, protect access, reject dupli
     const topic = await topicResponse.json() as { id: string };
     const paperResponse = await post(`/subjects/${subject.id}/papers`, { paperYear: 2025, session: "Main", paperCode: "PAPER-1", bookletCode: "A", additionalBookletCodes: ["B"], scoringPolicy: { correctMarks: 1, incorrectMarks: -0.25, unansweredMarks: 0 } });
     assert.equal(paperResponse.status, 201);
-    const paper = await paperResponse.json() as { id: string; booklets: Array<{ code: string }> };
+    const paper = await paperResponse.json() as { id: string; booklets: Array<{ id: string; code: string }> };
     assert.deepEqual(paper.booklets.map(({ code }) => code).sort(), ["A", "B"]);
 
-    const draftBody = { originalQuestionNumber: "01", questionText: "മലയാളം ചോദ്യവും English text-ഉം?", explanation: "ശരിയായ വിശദീകരണം", correctOptionKey: "C", topicIds: [topic.id], options: [
+    const draftBody = { originalQuestionNumber: "01", questionText: "മലയാളം ചോദ്യവും English text-ഉം?", explanation: "ശരിയായ വിശദീകരണം", correctOptionKey: "C", topicIds: [topic.id], bookletMappings: paper.booklets.map((booklet) => ({ paperBookletId: booklet.id, optionOrder: ["A", "B", "C", "D"], officialCorrectOptionKey: "C" })), options: [
       { key: "A", originalOrder: 1, text: "ഒന്ന്" }, { key: "B", originalOrder: 2, text: "രണ്ട്" }, { key: "C", originalOrder: 3, text: "Three" }, { key: "D", originalOrder: 4, text: "നാല്" },
     ] };
     const draftResponse = await post(`/papers/${paper.id}/questions`, draftBody);
@@ -75,6 +77,22 @@ test("question bank APIs validate bilingual drafts, protect access, reject dupli
     const list = await listResponse.json() as { items: unknown[]; total: number; page: number };
     assert.equal(list.total, 2);
     assert.equal(list.page, 1);
+    const revisedText = "Corrected source text in Malayalam";
+    const revisionResponse = await patch(`/questions/${draft.id}/draft`, { questionTextMl: revisedText, revisionReason: "Transcription correction", revisionEvidence: "Synthetic integration source page 1" });
+    assert.equal(revisionResponse.status, 200);
+    const revisions = await prisma.questionVersion.findMany({ where: { questionId: draft.id }, orderBy: { version: "asc" }, include: { options: true, bookletMappings: true } });
+    assert.equal(revisions.length, 2);
+    assert.equal(revisions[0].lifecycle, "SUPERSEDED");
+    assert.equal(revisions[0].questionTextMl, null);
+    assert.equal(revisions[1].lifecycle, "DRAFT");
+    assert.equal(revisions[1].questionTextMl, revisedText);
+    assert.equal(revisions[1].correctionOfVersionId, revisions[0].id);
+    assert.equal(revisions[1].options.length, 4);
+    assert.equal(revisions[0].bookletMappings.length, 2);
+    assert.equal(revisions[1].bookletMappings.length, 2);
+    assert.deepEqual(revisions[1].bookletMappings.map((mapping) => mapping.officialCorrectOptionKey).sort(), ["C", "C"]);
+    assert.equal(await prisma.question.count({ where: { id: draft.id } }), 1);
+    assert.equal((await patch(`/questions/${draft.id}/draft`, { questionTextMl: "unauthorized" }, customer)).status, 403);
     assert.equal((await fetch(`${base}/questions`)).status, 401);
     assert.equal((await fetch(`${new URL(base).origin}/questions`)).status, 404);
     await assert.rejects(prisma.$transaction(async (tx) => {
@@ -91,23 +109,6 @@ test("question bank APIs validate bilingual drafts, protect access, reject dupli
     assert.equal(await prisma.adminAuditLog.count({ where: { actorUserId: userIds[0], targetType: "topic", action: "question_bank.topic.archived" } }), 1);
     assert.equal((await fetch(`${base}/papers/${paper.id}`, { method: "DELETE", headers: headers(admin) })).status, 404);
   } finally {
-    if (userIds.length) {
-      const prisma = app.get(PrismaService);
-      await prisma.questionTopic.deleteMany({ where: { question: { createdById: { in: userIds } } } });
-      await prisma.bookletQuestionMapping.deleteMany({ where: { questionVersion: { question: { createdById: { in: userIds } } } } });
-      await prisma.answerOption.deleteMany({ where: { questionVersion: { question: { createdById: { in: userIds } } } } });
-      await prisma.questionVersion.deleteMany({ where: { question: { createdById: { in: userIds } } } });
-      await prisma.question.deleteMany({ where: { createdById: { in: userIds } } });
-      await prisma.paperScoringPolicy.deleteMany({ where: { paper: { createdById: { in: userIds } } } });
-      await prisma.bookletQuestionMapping.deleteMany({ where: { paperBooklet: { paper: { createdById: { in: userIds } } } } });
-      await prisma.paperBooklet.deleteMany({ where: { paper: { createdById: { in: userIds } } } });
-      await prisma.examinationPaper.deleteMany({ where: { createdById: { in: userIds } } });
-      await prisma.topic.deleteMany({ where: { createdById: { in: userIds } } });
-      await prisma.subject.deleteMany({ where: { createdById: { in: userIds } } });
-      await prisma.exam.deleteMany({ where: { createdById: { in: userIds } } });
-      await prisma.adminAuditLog.deleteMany({ where: { actorUserId: { in: userIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: userIds } } });
-    }
     await app.close();
     if (previousKey === undefined) delete process.env.ADMIN_MFA_ENCRYPTION_KEY;
     else process.env.ADMIN_MFA_ENCRYPTION_KEY = previousKey;

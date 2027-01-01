@@ -64,6 +64,9 @@ test("disposable PostgreSQL schema preserves published history across reports an
     const corrected = await db.questionVersion.findFirstOrThrow({ where: { questionId: question.id, version: 2 } });
     assert.equal(corrected.correctionOfVersionId, first.id); assert.equal(corrected.historicalAnswerKey, "A");
     assert.equal((await fetch(`${q}/draft`, { method: "PATCH", headers: headers(authorAuth), body: JSON.stringify({ questionTextMl: "തിരുത്തിയ മലയാളം ചോദ്യം", currentRuleAnswerKey: "B" }) })).status, 200);
+    const revised = await db.questionVersion.findFirstOrThrow({ where: { questionId: question.id, version: 3 } });
+    assert.equal((await db.questionVersion.findUniqueOrThrow({ where: { id: corrected.id } })).lifecycle, "SUPERSEDED");
+    assert.equal(revised.correctionOfVersionId, first.id);
     assert.equal((await post(`${q}/validate`, authorAuth)).status, 201);
     assert.equal((await post(`${q}/submit-review`, authorAuth)).status, 201);
     assert.equal((await post(`${q}/approve`, authorAuth, {})).status, 409);
@@ -72,12 +75,12 @@ test("disposable PostgreSQL schema preserves published history across reports an
     const correctionResults = await Promise.all(correctionPublishes.map(async (result) => ({ status: result.status, body: await result.text() })));
     assert.deepEqual(correctionResults.map((result) => result.status).sort(), [201, 409], JSON.stringify(correctionResults));
     const historical = await db.questionVersion.findUniqueOrThrow({ where: { id: first.id } });
-    const current = await db.questionVersion.findUniqueOrThrow({ where: { id: corrected.id } });
+    const current = await db.questionVersion.findUniqueOrThrow({ where: { id: revised.id } });
     assert.equal(historical.lifecycle, "SUPERSEDED"); assert.equal(historical.questionText, "Original question"); assert.equal(historical.correctOptionKey, "A");
     assert.equal(current.lifecycle, "PUBLISHED"); assert.equal(current.historicalAnswerKey, "A"); assert.equal(current.currentRuleAnswerKey, "B");
     await assert.rejects(() => db.questionVersion.update({ where: { id: first.id }, data: { questionText: "tampered" } }));
     const secondPreview = await fetch(`${root}/question-bank/public/papers/${paper.id}/preview`).then((r) => r.json()) as { questions: Array<Record<string, unknown>> };
-    assert.equal(secondPreview.questions[0].questionVersionId, corrected.id);
+    assert.equal(secondPreview.questions[0].questionVersionId, revised.id);
     assert.equal((await post(`${q}/withdraw`, reviewerAuth, { reason: "Source authorization withdrawn" })).status, 201);
     const withdrawn = await fetch(`${root}/question-bank/public/papers/${paper.id}/preview`).then((r) => r.json()) as { questions: unknown[] };
     assert.equal(withdrawn.questions.length, 0);

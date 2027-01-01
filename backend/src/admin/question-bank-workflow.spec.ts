@@ -5,7 +5,7 @@ import { QuestionAccessTier, QuestionLifecycle, QuestionReviewStatus, QuestionSo
 import { QuestionBankWorkflowService } from "./question-bank-workflow.service";
 import { PaperReviewAction } from "./question-bank-workflow.dto";
 
-test("paper actions preserve deletions, exclude unresolved content, report failures and skip other stages", async () => {
+test("paper actions exclude deleted and unresolved content, report failures and skip other stages", async () => {
   const questions = [
     { id: "active", sourceDisposition: "ACTIVE", lifecycle: "PENDING_REVIEW" },
     { id: "deleted", sourceDisposition: "DELETED", lifecycle: "PENDING_REVIEW" },
@@ -17,8 +17,9 @@ test("paper actions preserve deletions, exclude unresolved content, report failu
   const processed: string[] = [];
   service.approve = async id => { processed.push(id); if (id === "self") throw new ConflictException("Content preparers cannot approve their own questions"); return {} as never; };
   const result = await service.paperReviewAction("paper", { action: PaperReviewAction.APPROVE }, {} as never);
-  assert.deepEqual(processed, ["active", "deleted", "self"]);
-  assert.equal(result.success, 2); assert.equal(result.failed, 1); assert.equal(result.skipped, 2);
+  assert.deepEqual(processed, ["active", "self"]);
+  assert.equal(result.success, 1); assert.equal(result.failed, 1); assert.equal(result.skipped, 3);
+  assert.match(result.results[1].reason!, /Officially deleted/);
   assert.match(result.results[4].reason!, /cannot approve/);
   await assert.rejects(() => service.paperReviewAction("paper", { action: PaperReviewAction.PUBLISH }, {} as never), /access tier/);
 });
